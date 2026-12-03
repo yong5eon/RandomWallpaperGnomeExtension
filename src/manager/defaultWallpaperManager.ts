@@ -1,6 +1,6 @@
 import * as Utils from '../utils.js';
 
-import {WallpaperManager} from './wallpaperManager.js';
+import {WallpaperApplyError, WallpaperManager} from './wallpaperManager.js';
 import {Logger} from '../logger.js';
 import {Settings} from '../settings.js';
 
@@ -49,7 +49,7 @@ class DefaultWallpaperManager extends WallpaperManager {
      * @param {Settings} backgroundSettings Settings containing the background `picture-uri` key
      * @returns {Promise<void>} Only resolves
      */
-    static setSingleBackground(wallpaperURI: string, backgroundSettings: Settings): Promise<void> {
+    static async setSingleBackground(wallpaperURI: string, backgroundSettings: Settings): Promise<void> {
         const storedScalingMode = new Settings().getString('scaling-mode');
         if (Utils.isImageMerged(wallpaperURI))
             // merged wallpapers need mode "spanned"
@@ -57,7 +57,13 @@ class DefaultWallpaperManager extends WallpaperManager {
         else if (storedScalingMode)
             backgroundSettings.setString('picture-options', storedScalingMode);
 
-        Utils.setPictureUriOfSettingsObject(backgroundSettings, wallpaperURI);
+        try {
+            Utils.setPictureUriOfSettingsObject(backgroundSettings, wallpaperURI);
+        } catch (error) {
+            if (error instanceof Utils.PictureUriApplyError)
+                throw new WallpaperApplyError([wallpaperURI.replace(/^file:\/\//, '')], error);
+            throw error;
+        }
         return Promise.resolve();
     }
 
@@ -69,7 +75,7 @@ class DefaultWallpaperManager extends WallpaperManager {
      * @param {Settings} screensaverSettings Settings containing the lock screen `picture-uri` key
      * @returns {Promise<void>} Only resolves
      */
-    static setSingleLockScreen(wallpaperURI: string, _backgroundSettings: Settings, screensaverSettings: Settings): Promise<void> {
+    static async setSingleLockScreen(wallpaperURI: string, _backgroundSettings: Settings, screensaverSettings: Settings): Promise<void> {
         const storedScalingMode = new Settings().getString('scaling-mode');
         if (Utils.isImageMerged(wallpaperURI))
             // merged wallpapers need mode "spanned"
@@ -77,7 +83,13 @@ class DefaultWallpaperManager extends WallpaperManager {
         else if (storedScalingMode)
             screensaverSettings.setString('picture-options', storedScalingMode);
 
-        Utils.setPictureUriOfSettingsObject(screensaverSettings, wallpaperURI);
+        try {
+            Utils.setPictureUriOfSettingsObject(screensaverSettings, wallpaperURI);
+        } catch (error) {
+            if (error instanceof Utils.PictureUriApplyError)
+                throw new WallpaperApplyError([wallpaperURI.replace(/^file:\/\//, '')], error);
+            throw error;
+        }
         return Promise.resolve();
     }
 

@@ -1,6 +1,6 @@
 # 로컬 설치
 
-소스를 수정하고 빌드한 결과를 GNOME Shell 확장 프로그램으로 설치하는 방법입니다. 설치 스크립트는 빌드 결과를 복사하는 대신 심볼릭 링크로 연결하므로 저장소 디렉터리를 유지해야 합니다.
+소스를 수정하고 빌드한 결과를 GNOME Shell 확장 프로그램으로 설치하는 방법입니다. 설치 스크립트는 빌드 결과를 복사하므로 설치본과 저장소의 빌드 결과는 분리됩니다.
 
 [metadata.json](./src/metadata.json)에 지정된 지원 GNOME Shell 버전은 48, 49, 50입니다.
 
@@ -46,7 +46,7 @@ test ! -e "$backup" && test ! -L "$backup" &&
 ./install.sh
 ```
 
-[install.sh](./install.sh)은 현재 디렉터리를 기준으로 `randomwallpaper@iflow.space/` 빌드 결과를 사용자 확장 디렉터리에 연결합니다. 따라서 반드시 저장소 루트에서 실행해야 합니다.
+[install.sh](./install.sh)은 현재 디렉터리를 기준으로 `randomwallpaper@iflow.space/` 빌드 결과를 사용자 확장 디렉터리에 복사합니다. 따라서 반드시 저장소 루트에서 실행해야 합니다. 기존 설치본은 교체하며, 기존 심볼릭 링크가 있으면 링크만 제거하고 복사본으로 전환합니다. 링크가 가리키던 빌드 결과는 삭제하지 않습니다.
 
 Wayland에서는 로그아웃 후 다시 로그인하고 확장을 활성화합니다.
 
@@ -57,6 +57,12 @@ gnome-extensions info randomwallpaper@iflow.space
 
 ## 수정 사항 다시 적용
 
-저장소 루트에서 `./build.sh`를 다시 실행한 뒤 로그아웃하고 다시 로그인합니다. 심볼릭 링크가 유지되므로 `./install.sh`를 다시 실행할 필요는 없습니다.
+저장소 루트에서 빌드와 설치를 모두 다시 실행한 뒤 로그아웃하고 다시 로그인합니다.
+
+```shell
+./build.sh && ./install.sh
+```
+
+설치본 삭제는 저장소 루트에서 `./install.sh uninstall`로 수행합니다.
 
 오류 로그는 저장소 루트에서 `./debug.sh`로 확인할 수 있습니다. 설정 창의 로그는 `./debug.sh prefs`로 확인합니다.

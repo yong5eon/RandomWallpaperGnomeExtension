@@ -10,7 +10,7 @@ import * as Settings from './settings.js';
 
 import {AFTimer as Timer} from './timer.js';
 import {Logger} from './logger.js';
-import {Mode} from './manager/wallpaperManager.js';
+import {Mode, WallpaperApplyError} from './manager/wallpaperManager.js';
 import {Notification} from './notifications.js';
 
 // SourceAdapter
@@ -20,7 +20,8 @@ import {LocalFolderAdapter} from './adapter/localFolder.js';
 import {RedditAdapter} from './adapter/reddit.js';
 import {UnsplashAdapter} from './adapter/unsplash.js';
 import {UrlSourceAdapter} from './adapter/urlSource.js';
-import {WallhavenAdapter} from './adapter/wallhaven.js';
+import {WallhavenAdapter, WallhavenSearchError} from './adapter/wallhaven.js';
+import {WallhavenState} from './wallhavenState.js';
 
 // https://gjs.guide/guides/gjs/asynchronous-programming.html#promisify-helper
 Gio._promisify(Gio.File.prototype, 'move_async', 'move_finish');
@@ -42,6 +43,8 @@ class WallpaperController {
     private _settings = new SettingsModule.Settings();
     private _timer = Timer.getTimer();
     private _historyController: HistoryModule.HistoryController;
+    private _wallhavenState: WallhavenState;
+    private _fetching = false;
     private _wallpaperManager = Utils.getWallpaperManager();
     private _autoFetch = {active: false, duration: 30};
     private _previewId: string | undefined;
@@ -82,6 +85,7 @@ class WallpaperController {
         GLib.mkdir_with_parents(this.wallpaperLocation, mode);
 
         this._historyController = new HistoryModule.HistoryController(this.wallpaperLocation);
+        this._wallhavenState = new WallhavenState(this._settings, this._historyController.history);
 
         // Bring values to defined state
         this._backendConnection.setBoolean('clear-history', false);
@@ -225,6 +229,7 @@ class WallpaperController {
      */
     private _updateHistory(): void {
         this._historyController.load();
+        this._wallhavenState.recordApplied(this._historyController.history);
     }
 
     /**
@@ -273,9 +278,9 @@ class WallpaperController {
 
         if (sourceIDs.length < 1 || sourceIDs[0] === '-1') {
             randomAdapterResult.push({
-                adapter: new WallhavenAdapter(null, null),
+                adapter: new WallhavenAdapter(null, null, this._wallhavenState),
                 id: '-1',
-                type: 0,
+                type: Utils.SourceType.WALLHAVEN,
                 imageCount: count,
             });
             return randomAdapterResult;
@@ -286,11 +291,12 @@ class WallpaperController {
          *
          * @param {RandomAdapterResult[]} array Array of already chosen adapter
          * @param {number} type Type of the source
+         * @param {string} id Source ID (Wallhaven의 차단 설정과 검색 상태를 구분)
          * @returns {RandomAdapterResult | null} Found adapter or null
          */
-        function _arrayIncludes(array: RandomAdapterResult[], type: number): RandomAdapterResult | null {
+        function _arrayIncludes(array: RandomAdapterResult[], type: number, id: string): RandomAdapterResult | null {
             for (const element of array) {
-                if (element.type === type)
+                if (element.type === type && (type !== Utils.SourceType.WALLHAVEN || element.id === id))
                     return element;
             }
             return null;
@@ -305,7 +311,7 @@ class WallpaperController {
             const sourceName = settingsGeneral.getString('name');
             let sourceType = settingsGeneral.getInt('type');
 
-            const availableAdapter = _arrayIncludes(randomAdapterResult, sourceType);
+            const availableAdapter = _arrayIncludes(randomAdapterResult, sourceType, sourceID);
             if (availableAdapter) {
                 availableAdapter.imageCount++;
                 continue;
@@ -317,7 +323,7 @@ class WallpaperController {
                     imageSourceAdapter = new UnsplashAdapter(sourceID, sourceName);
                     break;
                 case Utils.SourceType.WALLHAVEN:
-                    imageSourceAdapter = new WallhavenAdapter(sourceID, sourceName);
+                    imageSourceAdapter = new WallhavenAdapter(sourceID, sourceName, this._wallhavenState);
                     break;
                 case Utils.SourceType.REDDIT:
                     imageSourceAdapter = new RedditAdapter(sourceID, sourceName);
@@ -332,13 +338,13 @@ class WallpaperController {
                     imageSourceAdapter = new UrlSourceAdapter(sourceID, sourceName);
                     break;
                 default:
-                    imageSourceAdapter = new WallhavenAdapter(null, null);
-                    sourceType = 0;
+                    imageSourceAdapter = new WallhavenAdapter(null, null, this._wallhavenState);
+                    sourceType = Utils.SourceType.WALLHAVEN;
                     break;
                 }
             } catch (error) {
                 Logger.warn(`Fetching with default settings due to error (err: ${String(error)}).`, this);
-                imageSourceAdapter = new WallhavenAdapter(null, null);
+                imageSourceAdapter = new WallhavenAdapter(null, null, this._wallhavenState);
                 sourceType = Utils.SourceType.WALLHAVEN;
             }
 
@@ -422,10 +428,10 @@ class WallpaperController {
             let historyElement: HistoryModule.HistoryEntry;
             do
                 historyElement = this._historyController.getRandom();
-            while (this._historyController.history.length > count && historyElement.path && newWallpaperArray.includes(historyElement.path));
+            while (this._historyController.history.length > count && historyElement?.path && newWallpaperArray.includes(historyElement.path));
             // try to ensure different wallpaper for all displays if possible
 
-            if (historyElement.path)
+            if (historyElement?.path)
                 newWallpaperArray.push(historyElement.path);
         }
 
@@ -466,9 +472,14 @@ class WallpaperController {
      * Fetch fresh wallpaper.
      */
     async fetchNewWallpaper(): Promise<void> {
-        this._startLoadingHooks.forEach(element => element());
+        // 타이머·메뉴·설정 요청이 겹쳐도 진행 중인 선택/적용을 중복 실행하지 않는다.
+        if (this._fetching)
+            return;
+        this._fetching = true;
 
         try {
+            this._startLoadingHooks.forEach(element => element());
+            const failures: unknown[] = [];
             const changeType = this._settings.getInt('change-type') as Mode;
             let monitorCount = this._getCurrentDisplayCount();
 
@@ -487,9 +498,17 @@ class WallpaperController {
                 const fetchPromiseArray: Promise<HistoryModule.HistoryEntry>[] = [];
                 let array: HistoryModule.HistoryEntry[] = [];
 
-                // rejected promises
-                if ('reason' in object && Array.isArray(object.reason) && object.reason.length > 0 && object.reason[0] instanceof HistoryModule.HistoryEntry)
-                    array = object.reason as HistoryModule.HistoryEntry[];
+                if (object.status === 'rejected') {
+                    const reason: unknown = object.reason;
+                    if (reason instanceof WallhavenSearchError)
+                        array = reason.entries;
+                    else if (Array.isArray(reason) && reason.length > 0 && reason[0] instanceof HistoryModule.HistoryEntry)
+                        array = reason as HistoryModule.HistoryEntry[];
+
+                    const failure = reason instanceof Error ? reason : new Error('Unable to request all images from a source.');
+                    failures.push(failure);
+                    Logger.error(failure, this);
+                }
 
                 // fulfilled promises
                 if ('value' in object)
@@ -514,6 +533,12 @@ class WallpaperController {
             // wait for all fetching images
             Logger.info(`Requesteing ${fetchPromises.length} new images.`, this);
             const newImageEntriesPromiseResults = await Promise.allSettled(fetchPromises);
+            for (const result of newImageEntriesPromiseResults) {
+                if (result.status === 'rejected') {
+                    failures.push(result.reason);
+                    Logger.error(result.reason, this);
+                }
+            }
 
             const newImageEntries = newImageEntriesPromiseResults.map(element => {
                 if (element.status !== 'fulfilled' && !('value' in element))
@@ -536,8 +561,22 @@ class WallpaperController {
                 Logger.warn('Unable to fill all displays with new images.', this);
 
             const usedWallpaperPaths = this._fillDisplaysFromHistory(newWallpaperPaths, monitorCount);
+            const appliedImageEntries = newImageEntries.filter(entry => usedWallpaperPaths.includes(entry.path));
 
-            await this._wallpaperManager.setWallpaper(usedWallpaperPaths, changeType);
+            try {
+                await this._wallpaperManager.setWallpaper(usedWallpaperPaths, changeType);
+            } catch (error) {
+                if (error instanceof WallpaperApplyError) {
+                    const successfullyAppliedEntries = appliedImageEntries.filter(entry =>
+                        error.appliedPaths.includes(entry.path));
+                    this._historyController.insert(successfullyAppliedEntries.reverse());
+                    this._wallhavenState.recordApplied(successfullyAppliedEntries);
+                }
+                throw error;
+            }
+            // 다운로드뿐 아니라 요청한 배경/잠금화면 적용이 모두 성공한 뒤 기록한다.
+            this._historyController.insert(appliedImageEntries.reverse());
+            this._wallhavenState.recordApplied(appliedImageEntries);
 
             // Saved the new background when it was changed (i.e., when the mode isn't lock-screen only) and
             // when it is required for resetting to the correct state.
@@ -550,18 +589,21 @@ class WallpaperController {
                     this._historyController.promoteToActive(id);
             });
 
-            // insert new wallpapers into history
-            this._historyController.insert(newImageEntries.reverse());
-
             this._runPostCommands();
 
-            if (this._settings.getBoolean('show-notifications'))
-                Notification.newWallpaper(newImageEntries.reverse());
+            if (this._settings.getBoolean('show-notifications')) {
+                Notification.newWallpaper(appliedImageEntries.reverse());
+                if (failures.length > 0)
+                    Notification.fetchWallpaperFailed(new AggregateError(failures, 'Some new wallpapers could not be fetched; missing displays were filled from history where available.'));
+            }
         } catch (error) {
             Logger.error(error, this);
             if (this._settings.getBoolean('show-notifications'))
                 Notification.fetchWallpaperFailed(error);
         } finally {
+            // 실패한 후보는 검색 캐시에 남겨 다음 요청에서 다시 시도할 수 있다.
+            this._wallhavenState.releaseReservations();
+            this._fetching = false;
             this._stopLoadingHooks.forEach(element => element());
         }
     }

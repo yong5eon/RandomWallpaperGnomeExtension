@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import * as Utils from '../utils.js';
 
 import {DefaultWallpaperManager} from './defaultWallpaperManager.js';
-import {Mode, WallpaperManager} from './wallpaperManager.js';
+import {Mode, WallpaperApplyError, WallpaperManager} from './wallpaperManager.js';
 import {Logger} from '../logger.js';
 
 /**
@@ -46,6 +46,8 @@ abstract class ExternalWallpaperManager extends WallpaperManager {
      * @param {Mode} mode Enum indicating what images to change
      */
     async setWallpaper(wallpaperPaths: string[], mode: Mode = Mode.BACKGROUND): Promise<void> {
+        if (!Number.isInteger(mode) || mode < Mode.BACKGROUND || mode > Mode.BACKGROUND_AND_LOCKSCREEN_INDEPENDENT)
+            throw new Error(`Invalid wallpaper mode: ${mode}`);
         if (wallpaperPaths.length < 1)
             throw new Error('Empty wallpaper array');
 
@@ -54,25 +56,37 @@ abstract class ExternalWallpaperManager extends WallpaperManager {
 
         // Fallback to default manager, all currently supported external manager don't support setting single images
         if (wallpaperPaths.length === 1 || (mode === Mode.BACKGROUND_AND_LOCKSCREEN_INDEPENDENT && wallpaperPaths.length === 2)) {
-            const promises = [];
+            const operations: {paths: string[]; promise: Promise<void>}[] = [];
 
             if (mode === Mode.BACKGROUND || mode === Mode.BACKGROUND_AND_LOCKSCREEN)
-                promises.push(DefaultWallpaperManager.setSingleBackground(`file://${wallpaperPaths[0]}`, this._backgroundSettings));
+                operations.push({paths: [wallpaperPaths[0]], promise: DefaultWallpaperManager.setSingleBackground(`file://${wallpaperPaths[0]}`, this._backgroundSettings)});
 
             if (mode === Mode.LOCKSCREEN || mode === Mode.BACKGROUND_AND_LOCKSCREEN)
-                promises.push(DefaultWallpaperManager.setSingleLockScreen(`file://${wallpaperPaths[0]}`, this._backgroundSettings, this._screensaverSettings));
+                operations.push({paths: [wallpaperPaths[0]], promise: DefaultWallpaperManager.setSingleLockScreen(`file://${wallpaperPaths[0]}`, this._backgroundSettings, this._screensaverSettings)});
 
             if (mode === Mode.BACKGROUND_AND_LOCKSCREEN_INDEPENDENT) {
                 if (wallpaperPaths.length < 2)
                     throw new Error('Not enough wallpaper');
 
                 // Half the images for the background
-                promises.push(DefaultWallpaperManager.setSingleBackground(`file://${wallpaperPaths[0]}`, this._backgroundSettings));
+                operations.push({paths: [wallpaperPaths[0]], promise: DefaultWallpaperManager.setSingleBackground(`file://${wallpaperPaths[0]}`, this._backgroundSettings)});
                 // Half the images for the lock screen
-                promises.push(DefaultWallpaperManager.setSingleLockScreen(`file://${wallpaperPaths[1]}`, this._backgroundSettings, this._screensaverSettings));
+                operations.push({paths: [wallpaperPaths[1]], promise: DefaultWallpaperManager.setSingleLockScreen(`file://${wallpaperPaths[1]}`, this._backgroundSettings, this._screensaverSettings)});
             }
 
-            await Promise.allSettled(promises);
+            const results = await Promise.allSettled(operations.map(operation => operation.promise));
+            const failures = results.filter(result => result.status === 'rejected');
+            if (failures.length > 0) {
+                const appliedPaths = operations.flatMap((operation, index) => {
+                    const result = results[index];
+                    if (result.status === 'fulfilled')
+                        return operation.paths;
+                    return result.reason instanceof WallpaperApplyError ? result.reason.appliedPaths : [];
+                });
+                throw new WallpaperApplyError(appliedPaths, new AggregateError(
+                    failures.map(result => result.reason), failures.map(result => String(result.reason)).join('; ')
+                ));
+            }
             return;
         }
 
@@ -82,18 +96,29 @@ abstract class ExternalWallpaperManager extends WallpaperManager {
          * These are called in this fixed order so external manager can rely on functions ran previously.
          */
 
-        if (mode === Mode.BACKGROUND || mode === Mode.BACKGROUND_AND_LOCKSCREEN)
-            await this._setBackground(wallpaperPaths);
+        const appliedPaths: string[] = [];
+        try {
+            if (mode === Mode.BACKGROUND || mode === Mode.BACKGROUND_AND_LOCKSCREEN) {
+                await this._setBackground(wallpaperPaths);
+                appliedPaths.push(...wallpaperPaths);
+            }
 
-        if (mode === Mode.LOCKSCREEN)
-            await this._setLockScreen(wallpaperPaths);
+            if (mode === Mode.LOCKSCREEN) {
+                await this._setLockScreen(wallpaperPaths);
+                appliedPaths.push(...wallpaperPaths);
+            }
 
-        if (mode === Mode.BACKGROUND_AND_LOCKSCREEN)
-            await this._setLockScreenAfterBackground(wallpaperPaths);
+            if (mode === Mode.BACKGROUND_AND_LOCKSCREEN)
+                await this._setLockScreenAfterBackground(wallpaperPaths);
 
-        if (mode === Mode.BACKGROUND_AND_LOCKSCREEN_INDEPENDENT) {
-            await this._setBackground(wallpaperPaths.slice(0, wallpaperPaths.length / 2));
-            await this._setLockScreen(wallpaperPaths.slice(wallpaperPaths.length / 2));
+            if (mode === Mode.BACKGROUND_AND_LOCKSCREEN_INDEPENDENT) {
+                const backgroundPaths = wallpaperPaths.slice(0, wallpaperPaths.length / 2);
+                await this._setBackground(backgroundPaths);
+                appliedPaths.push(...backgroundPaths);
+                await this._setLockScreen(wallpaperPaths.slice(wallpaperPaths.length / 2));
+            }
+        } catch (error) {
+            throw new WallpaperApplyError(appliedPaths, error);
         }
     }
 

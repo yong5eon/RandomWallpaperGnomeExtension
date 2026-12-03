@@ -243,6 +243,13 @@ function removeItemOnce<T>(array: T[], value: T): T[] {
  * @param {Settings} settings The settings schema object containing the keys to change
  * @param {string} uri The picture URI to be set
  */
+class PictureUriApplyError extends Error {
+    constructor(cause: unknown) {
+        super(`Failed after applying a picture URI: ${String(cause)}`, {cause});
+        this.name = 'PictureUriApplyError';
+    }
+}
+
 function setPictureUriOfSettingsObject(settings: Settings, uri: string): void {
     /*
      * inspired from:
@@ -259,14 +266,19 @@ function setPictureUriOfSettingsObject(settings: Settings, uri: string): void {
 
     const availableKeys = settings.listKeys();
 
-    let property = 'picture-uri';
-    if (availableKeys.indexOf(property) !== -1)
-        setProp(property);
-
-
-    property = 'picture-uri-dark';
-    if (availableKeys.indexOf(property) !== -1)
-        setProp(property);
+    let applied = false;
+    try {
+        for (const property of ['picture-uri', 'picture-uri-dark']) {
+            if (availableKeys.includes(property)) {
+                setProp(property);
+                applied = true;
+            }
+        }
+    } catch (error) {
+        if (applied)
+            throw new PictureUriApplyError(error);
+        throw error;
+    }
 }
 
 /**
@@ -326,6 +338,7 @@ function getEnumFromSettings(settings: Settings, key: string): string[] {
 }
 
 export {
+    PictureUriApplyError,
     SourceType,
     SourceTypeMapping,
     getEnumFromSettings,

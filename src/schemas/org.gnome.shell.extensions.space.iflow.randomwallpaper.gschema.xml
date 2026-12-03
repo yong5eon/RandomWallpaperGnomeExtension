@@ -43,6 +43,12 @@
             <description>Stores the history objects as stringified JSONs</description>
         </key>
 
+        <key type='as' name='wallhaven-used-ids'>
+            <default>[]</default>
+            <summary>사용한 Wallhaven ID</summary>
+            <description>성공적으로 적용한 Wallhaven ID를 이력 삭제와 무관하게 보관합니다.</description>
+        </key>
+
         <key type='x' name='timer-last-trigger'>
             <default>0</default>
             <summary>Timestamp of the last timer trigger.</summary>

@@ -18,6 +18,16 @@ enum Mode {
 }
 /* eslint-enable */
 
+class WallpaperApplyError extends Error {
+    readonly appliedPaths: string[];
+
+    constructor(appliedPaths: string[], cause: unknown) {
+        super(`Failed to apply all requested wallpapers: ${String(cause)}`, {cause});
+        this.name = 'WallpaperApplyError';
+        this.appliedPaths = appliedPaths;
+    }
+}
+
 /**
  * Wallpaper manager is a base class for manager to implement.
  */
@@ -34,27 +44,44 @@ abstract class WallpaperManager {
      * @param {Mode} mode Enum indicating what images to change
      */
     async setWallpaper(wallpaperPaths: string[], mode: Mode = Mode.BACKGROUND): Promise<void> {
+        if (!Number.isInteger(mode) || mode < Mode.BACKGROUND || mode > Mode.BACKGROUND_AND_LOCKSCREEN_INDEPENDENT)
+            throw new Error(`Invalid wallpaper mode: ${mode}`);
         if (wallpaperPaths.length < 1)
             throw new Error('Empty wallpaper array');
 
-        const promises = [];
+        const operations: {paths: string[]; promise: Promise<void>}[] = [];
         if (mode === Mode.BACKGROUND || mode === Mode.BACKGROUND_AND_LOCKSCREEN)
-            promises.push(this._setBackground(wallpaperPaths));
+            operations.push({paths: wallpaperPaths, promise: this._setBackground(wallpaperPaths)});
 
         if (mode === Mode.LOCKSCREEN || mode === Mode.BACKGROUND_AND_LOCKSCREEN)
-            promises.push(this._setLockScreen(wallpaperPaths));
+            operations.push({paths: wallpaperPaths, promise: this._setLockScreen(wallpaperPaths)});
 
         if (mode === Mode.BACKGROUND_AND_LOCKSCREEN_INDEPENDENT) {
             if (wallpaperPaths.length < 2)
                 throw new Error('Not enough wallpaper');
 
             // Half the images for the background
-            promises.push(this._setBackground(wallpaperPaths.slice(0, wallpaperPaths.length / 2)));
+            const backgroundPaths = wallpaperPaths.slice(0, wallpaperPaths.length / 2);
+            operations.push({paths: backgroundPaths, promise: this._setBackground(backgroundPaths)});
             // Half the images for the lock screen
-            promises.push(this._setLockScreen(wallpaperPaths.slice(wallpaperPaths.length / 2)));
+            const lockScreenPaths = wallpaperPaths.slice(wallpaperPaths.length / 2);
+            operations.push({paths: lockScreenPaths, promise: this._setLockScreen(lockScreenPaths)});
         }
 
-        await Promise.allSettled(promises);
+        // 모든 적용 작업이 끝난 뒤 실패를 전달해야 후보 예약을 안전하게 해제할 수 있다.
+        const results = await Promise.allSettled(operations.map(operation => operation.promise));
+        const failures = results.filter(result => result.status === 'rejected');
+        if (failures.length > 0) {
+            const appliedPaths = operations.flatMap((operation, index) => {
+                const result = results[index];
+                if (result.status === 'fulfilled')
+                    return operation.paths;
+                return result.reason instanceof WallpaperApplyError ? result.reason.appliedPaths : [];
+            });
+            throw new WallpaperApplyError(appliedPaths, new AggregateError(
+                failures.map(result => result.reason), failures.map(result => String(result.reason)).join('; ')
+            ));
+        }
     }
 
     protected abstract _setBackground(_wallpaperPaths: string[]): Promise<void>;
@@ -127,6 +154,7 @@ function getScalingModeEnum(): string[] {
 
 export {
     WallpaperManager,
+    WallpaperApplyError,
     Mode,
     getModeNameList,
     getScalingModeEnum

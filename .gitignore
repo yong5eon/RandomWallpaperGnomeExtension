@@ -9,3 +9,7 @@ randomwallpaper@iflow.space.shell-extension.zip
 
 # Build stuff
 node_modules/
+
+# Skill
+tasks/
+stack/
