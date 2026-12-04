@@ -218,6 +218,26 @@ test('남은 후보를 소비한 뒤 같은 seed의 다음 페이지를 사용�
     assert.equal(requests[1].searchParams.get('seed'), 'abc123');
 });
 
+test('응답 seed가 달라도 최초 seed로 순회하며 사용한 이미지를 제외한다', async () => {
+    const secondPage = page(2, ['abc123', 'def456'], 3);
+    secondPage.meta.seed = 'h5e1dQ';
+    const thirdPage = page(3, ['def456', 'ghi789'], 3);
+    thirdPage.meta.seed = 'ktAr0V';
+    const {settings, requests} = setup([page(1, ['abc123'], 3), secondPage, thirdPage]);
+    const state = new WallhavenState(settings, []);
+    const adapter = new WallhavenAdapter('1', null, state);
+
+    for (const id of ['abc123', 'def456', 'ghi789']) {
+        const [image] = await adapter.requestRandomImage(1);
+        assert.equal(image.source.imageLinkUrl, candidate(id).url);
+        state.recordApplied([image]);
+        state.releaseReservations();
+    }
+
+    assert.deepEqual(requests.map(request => request.searchParams.get('page')), ['1', '2', '3']);
+    assert.deepEqual(requests.map(request => request.searchParams.get('seed')), [null, 'abc123', 'abc123']);
+});
+
 test('조건이 바뀌면 검색 상태만 초기화하고 사용 기록을 유지한다', async () => {
     const {settings, requests} = setup([page(1, ['abc123', 'def456']), page(1, ['abc123', 'ghi789'])]);
     const state = new WallhavenState(settings, []);
@@ -317,7 +337,10 @@ test('손상된 다운로드 파일은 실패 후 제거한다', async () => {
         './../wallhavenState.js': {WallhavenState},
     });
     const corruptAdapter = new CorruptAdapter('1', null, new WallhavenState(new Settings(), []));
-    await assert.rejects(corruptAdapter.fetchFile(entry('abc123')), /invalid image/);
+    await assert.rejects(
+        corruptAdapter.fetchFile(entry('abc123')),
+        error => error.cause instanceof Error && /invalid image/.test(error.cause.message)
+    );
     assert.equal(deleted, true);
 });
 

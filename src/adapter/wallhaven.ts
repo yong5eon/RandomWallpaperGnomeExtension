@@ -185,11 +185,9 @@ class WallhavenAdapter extends BaseAdapter {
         const response: unknown = JSON.parse(new TextDecoder().decode(bytes));
         if (!this._isWallhavenResponse(response) || response.meta.current_page !== search.nextPage)
             throw new Error('Invalid Wallhaven search response or pagination.');
-        if (search.seed !== null && search.seed !== response.meta.seed)
-            throw new Error('Wallhaven search seed changed unexpectedly.');
-
         // 검증에 성공한 페이지만 커밋한다. 실패한 페이지와 후보는 다음 호출에서 재사용한다.
-        search.seed = response.meta.seed;
+        // 응답 seed가 달라져도 페이지 요청에는 최초 seed를 유지한다.
+        search.seed ??= response.meta.seed;
         search.lastPage = response.meta.last_page;
         search.nextPage++;
         const knownIds = new Set(search.candidates.map(candidate => candidate.id));
@@ -237,7 +235,11 @@ class WallhavenAdapter extends BaseAdapter {
             try {
                 file.delete(null);
             } catch (deleteError) {
-                throw new AggregateError([error, deleteError], 'Failed to download and clean up the Wallhaven image.');
+                throw new AggregateError(
+                    [error, deleteError],
+                    'Failed to download and clean up the Wallhaven image.',
+                    {cause: deleteError}
+                );
             }
             throw error;
         }
@@ -247,7 +249,7 @@ class WallhavenAdapter extends BaseAdapter {
             GdkPixbuf.Pixbuf.new_from_file(historyEntry.path);
         } catch (error) {
             file.delete(null);
-            throw error;
+            throw new Error('Downloaded Wallhaven file is not a valid image.', {cause: error});
         }
 
         return historyEntry;
