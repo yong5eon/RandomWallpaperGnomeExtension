@@ -120,6 +120,7 @@ msgstr "Über"
 msgid "Choose a Wallpaper Folder"
 msgstr "Wählen Sie einen Hintergrundbildordner"
 
+#: randomwallpaper@iflow.space/historyMenuElements.js
 #: randomwallpaper@iflow.space/prefs.js:228
 #: randomwallpaper@iflow.space/ui/localFolder.js:35
 #: randomwallpaper@iflow.space/ui/pageGeneral.ui:77
