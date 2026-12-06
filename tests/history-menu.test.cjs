@@ -39,12 +39,33 @@ class SubMenuItem extends Widget {
 const calls = [];
 const errors = [];
 let failure = null;
+let defaultUriHandler = null;
 const dependencies = {
     'gi://Clutter': {default: {ActorAlign: {FILL: 0}}},
     'gi://Cogl': {default: {}},
     'gi://GdkPixbuf': {default: {}},
-    'gi://Gio': {default: {_promisify() {}, File: class {}}},
-    'gi://GLib': {default: {}},
+    'gi://Gio': {
+        default: {
+            _promisify() {},
+            File: class {},
+            AppInfo: {
+                get_default_for_uri_scheme() {
+                    return defaultUriHandler;
+                },
+            },
+        },
+    },
+    'gi://GLib': {
+        default: {
+            uri_parse_scheme(uri) {
+                return uri.match(/^([a-z][a-z0-9+.-]*):/i)?.[1] ?? null;
+            },
+            shell_parse_argv(commandLine) {
+                return [true, commandLine.trim().split(/\s+/)];
+            },
+            path_get_basename: path.posix.basename,
+        },
+    },
     'gi://GObject': {default: {GTypeName: Symbol('GTypeName'), registerClass() {}}},
     'gi://St': {default: {Bin: Widget, BoxLayout: Widget, Label: Widget}},
     'resource:///org/gnome/shell/extensions/extension.js': {gettext: text => text},
@@ -84,22 +105,152 @@ vm.runInThisContext(`(function (require, module, exports) { ${compiled}\n})`)(
 );
 const {HistoryElement} = moduleUnderTest.exports;
 
-test('기록의 Open Image는 출처 정보와 무관하게 로컬 경로를 전달한다', () => {
-    for (const sourceInfo of [null, {author: null, authorUrl: null, source: null, sourceUrl: null, imageLinkUrl: 'https://example.test/image'}]) {
-        calls.length = 0;
-        const entry = {id: '1', timestamp: 0, path: '/cache/image with spaces.jpg', source: sourceInfo, adapter: null};
-        const element = new HistoryElement(entry, 0);
-        element.menu.items.find(item => item.text === 'Open Image').activate();
-        assert.deepEqual(calls, [['xdg-open', entry.path]]);
+function createHistoryElement(source) {
+    const entry = {id: '1', timestamp: 0, path: '/cache/image with spaces.jpg', source, adapter: null};
+    return new HistoryElement(entry, 0);
+}
 
-        if (sourceInfo) {
-            element.menu.items.find(item => item.text === 'Open Image in Browser').activate();
-            assert.deepEqual(calls[1], ['xdg-open', sourceInfo.imageLinkUrl]);
-        }
+function setDefaultUriHandler(id, commandLine) {
+    defaultUriHandler = {
+        get_id: () => id,
+        get_commandline: () => commandLine,
+    };
+}
+
+test('기록의 Open Image는 로컬 경로를 전달하고 file URI는 xdg-open을 사용한다', () => {
+    calls.length = 0;
+    const element = createHistoryElement({
+        author: null,
+        authorUrl: null,
+        source: null,
+        sourceUrl: null,
+        imageLinkUrl: 'file:///cache/image.jpg',
+    });
+
+    element.menu.items.find(item => item.text === 'Open Image').activate();
+    element.menu.items.find(item => item.text === 'Open Image in Browser').activate();
+
+    assert.deepEqual(calls, [
+        ['xdg-open', '/cache/image with spaces.jpg'],
+        ['xdg-open', 'file:///cache/image.jpg'],
+    ]);
+});
+
+test('Open Image in Browser opens all supported native browsers in a new window', () => {
+    calls.length = 0;
+    errors.length = 0;
+    const uri = 'https://example.test/image';
+    const browsers = [
+        ['firefox.desktop', 'firefox %u', 'firefox'],
+        ['google-chrome.desktop', 'google-chrome-stable %U', 'google-chrome-stable'],
+        ['chromium.desktop', 'chromium %u', 'chromium'],
+        ['brave-browser.desktop', 'brave-browser %u', 'brave-browser'],
+    ];
+
+    for (const [id, commandLine, executable] of browsers) {
+        setDefaultUriHandler(id, commandLine);
+        const element = createHistoryElement({imageLinkUrl: uri});
+        element.menu.items.find(item => item.text === 'Open Image in Browser').activate();
     }
+
+    assert.deepEqual(calls, browsers.map(([, , executable]) => [executable, '--new-window', uri]));
+    assert.deepEqual(errors, []);
+});
+
+test('Open Image in Browser supports known Flatpak browsers and removes URI forwarding markers', () => {
+    calls.length = 0;
+    errors.length = 0;
+    const uri = 'https://example.test/image';
+    const browsers = [
+        ['org.mozilla.firefox', 'firefox'],
+        ['com.google.Chrome', 'chrome'],
+        ['org.chromium.Chromium', 'chromium'],
+        ['com.brave.Browser', 'brave'],
+    ];
+
+    for (const [appId, command] of browsers) {
+        setDefaultUriHandler(
+            `${appId}.desktop`,
+            `/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=${command} --file-forwarding ${appId} @@u %u @@`
+        );
+        const element = createHistoryElement({imageLinkUrl: uri});
+        element.menu.items.find(item => item.text === 'Open Image in Browser').activate();
+    }
+
+    assert.deepEqual(calls, browsers.map(([appId, command]) => [
+        '/usr/bin/flatpak',
+        'run',
+        '--branch=stable',
+        '--arch=x86_64',
+        `--command=${command}`,
+        appId,
+        '--new-window',
+        uri,
+    ]));
+    assert.deepEqual(errors, []);
+});
+
+test('Open Image in Browser logs unsupported launchers without falling back to xdg-open', () => {
+    calls.length = 0;
+    errors.length = 0;
+    setDefaultUriHandler('custom-browser.desktop', '/usr/bin/browser-wrapper %u');
+    const element = createHistoryElement({imageLinkUrl: 'https://example.test/image'});
+
+    element.menu.items.find(item => item.text === 'Open Image in Browser').activate();
+
+    assert.equal(calls.length, 0);
+    assert.equal(errors.length, 1);
+});
+
+test('Open Image in Browser rejects unknown Flatpak commands and missing handlers', () => {
+    calls.length = 0;
+    errors.length = 0;
+    const uri = 'https://example.test/image';
+
+    setDefaultUriHandler(
+        'org.mozilla.firefox.desktop',
+        '/usr/bin/flatpak run --command=sh --file-forwarding org.mozilla.firefox @@u %u @@'
+    );
+    createHistoryElement({imageLinkUrl: uri})
+        .menu.items.find(item => item.text === 'Open Image in Browser').activate();
+
+    defaultUriHandler = null;
+    createHistoryElement({imageLinkUrl: uri})
+        .menu.items.find(item => item.text === 'Open Image in Browser').activate();
+
+    assert.equal(calls.length, 0);
+    assert.equal(errors.length, 2);
+});
+
+test('Open Image in Browser ignores an empty image link', () => {
+    calls.length = 0;
+    errors.length = 0;
+    defaultUriHandler = null;
+    const element = createHistoryElement({imageLinkUrl: ''});
+
+    element.menu.items.find(item => item.text === 'Open Image in Browser').activate();
+
+    assert.deepEqual(calls, []);
+    assert.deepEqual(errors, []);
+});
+
+test('Open Image in Browser logs browser launch failures', async () => {
+    calls.length = 0;
+    errors.length = 0;
+    const error = new Error('browser launch failed');
+    failure = error;
+    setDefaultUriHandler('firefox.desktop', 'firefox %u');
+    createHistoryElement({imageLinkUrl: 'https://example.test/image'})
+        .menu.items.find(item => item.text === 'Open Image in Browser').activate();
+
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(errors, [error]);
+    failure = null;
 });
 
 test('Open Image 실행 오류를 기록한다', async () => {
+    calls.length = 0;
+    errors.length = 0;
     const error = new Error('open failed');
     failure = error;
     const entry = {id: '1', timestamp: 0, path: '/cache/image.jpg', source: null, adapter: null};

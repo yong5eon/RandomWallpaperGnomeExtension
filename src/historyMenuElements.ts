@@ -129,6 +129,148 @@ class HistoryElementSubmenuSeparator extends PopupMenu.PopupBaseMenuItem {
     }
 }
 
+const nativeBrowserExecutables = new Set([
+    'firefox',
+    'firefox-esr',
+    'google-chrome',
+    'google-chrome-stable',
+    'chromium',
+    'chromium-browser',
+    'brave-browser',
+    'brave-browser-stable',
+]);
+
+const flatpakBrowserCommands = new Map([
+    ['org.mozilla.firefox', 'firefox'],
+    ['com.google.Chrome', 'chrome'],
+    ['org.chromium.Chromium', 'chromium'],
+    ['com.brave.Browser', 'brave'],
+]);
+
+function getBrowserLaunchCommand(uri: string): string[] {
+    const scheme = GLib.uri_parse_scheme(uri)?.toLowerCase();
+    if (!scheme)
+        throw new Error('Image link does not have a URI scheme.');
+
+    const appInfo = Gio.AppInfo.get_default_for_uri_scheme(scheme);
+    if (!appInfo)
+        throw new Error(`No default application is registered for ${scheme}.`);
+
+    const appId = appInfo.get_id();
+    const commandLine = appInfo.get_commandline();
+    if (!appId || !commandLine)
+        throw new Error('The default browser launcher cannot be identified.');
+
+    const [parsed, launcherArgs] = GLib.shell_parse_argv(commandLine);
+    if (!parsed || !launcherArgs || launcherArgs.length === 0)
+        throw new Error('The default browser launcher command is invalid.');
+
+    const executable = GLib.path_get_basename(launcherArgs[0]);
+    if (executable === 'flatpak')
+        return getFlatpakBrowserLaunchCommand(appId, launcherArgs, uri);
+
+    if (!nativeBrowserExecutables.has(executable))
+        throw new Error('The default browser launcher is not supported.');
+
+    const command = [launcherArgs[0]];
+    for (const argument of launcherArgs.slice(1)) {
+        if (argument === '%u' || argument === '%U')
+            continue;
+
+        const unescapedArgument = argument.replaceAll('%%', '%');
+        if (unescapedArgument.includes('%'))
+            throw new Error('The default browser launcher contains an unsupported field code.');
+
+        command.push(unescapedArgument);
+    }
+
+    command.push('--new-window', uri);
+    return command;
+}
+
+function getFlatpakBrowserLaunchCommand(appId: string, launcherArgs: string[], uri: string): string[] {
+    if (launcherArgs[1] !== 'run')
+        throw new Error('The default browser does not use a supported Flatpak launcher.');
+
+    const normalizedAppId = appId.endsWith('.desktop') ? appId.slice(0, -'.desktop'.length) : appId;
+    const expectedCommand = flatpakBrowserCommands.get(normalizedAppId);
+    if (!expectedCommand)
+        throw new Error('The default Flatpak browser is not supported.');
+
+    const appIdIndex = launcherArgs.indexOf(normalizedAppId, 2);
+    if (appIdIndex === -1)
+        throw new Error('The default Flatpak launcher application ID does not match.');
+
+    validateFlatpakLauncherOptions(launcherArgs, appIdIndex, expectedCommand);
+
+    const forwardedArgs = launcherArgs.slice(appIdIndex + 1);
+    if (!isSupportedFlatpakForwardingArgs(forwardedArgs))
+        throw new Error('The default Flatpak launcher contains unsupported arguments.');
+
+    const command = launcherArgs.slice(0, appIdIndex + 1).filter(argument => argument !== '--file-forwarding');
+    command.push('--new-window', uri);
+    return command;
+}
+
+function validateFlatpakLauncherOptions(launcherArgs: string[], appIdIndex: number, expectedCommand: string): void {
+    let fileForwardingCount = 0;
+    for (let index = 2; index < appIdIndex; index++) {
+        const argument = launcherArgs[index];
+        if (argument === '--file-forwarding') {
+            fileForwardingCount++;
+            if (fileForwardingCount > 1)
+                throw new Error('The default Flatpak launcher has duplicate file forwarding options.');
+            continue;
+        }
+
+        const optionName = argument.split('=', 1)[0];
+        if (optionName !== '--branch' && optionName !== '--arch' && optionName !== '--command')
+            throw new Error('The default Flatpak launcher contains an unsupported option.');
+
+        let optionValue = argument.slice(optionName.length + 1);
+        if (argument === optionName) {
+            optionValue = launcherArgs[index + 1];
+            index++;
+        }
+        if (!optionValue || optionValue.startsWith('--'))
+            throw new Error('The default Flatpak launcher has an invalid option value.');
+        if (optionName === '--command' && optionValue !== expectedCommand)
+            throw new Error('The default Flatpak browser command does not match its application.');
+    }
+
+    return;
+}
+
+function isSupportedFlatpakForwardingArgs(forwardedArgs: string[]): boolean {
+    const supportedForwardingArgs = [
+        [],
+        ['%u'],
+        ['%U'],
+        ['@@u', '%u', '@@'],
+        ['@@u', '%U', '@@'],
+    ];
+
+    let hasSupportedForwardingArgs = false;
+    for (const expectedArgs of supportedForwardingArgs) {
+        if (expectedArgs.length !== forwardedArgs.length)
+            continue;
+
+        let matches = true;
+        for (let index = 0; index < expectedArgs.length; index++) {
+            if (expectedArgs[index] !== forwardedArgs[index]) {
+                matches = false;
+                break;
+            }
+        }
+        if (matches) {
+            hasSupportedForwardingArgs = true;
+            break;
+        }
+    }
+
+    return hasSupportedForwardingArgs;
+}
+
 /**
  * Shell menu item holding information related to a HistoryEntry
  */
@@ -227,9 +369,21 @@ class HistoryElement extends PopupMenu.PopupSubMenuMenuItem {
             const imageUrlItem = new PopupMenu.PopupMenuItem(_('Open Image in Browser'));
             imageUrlItem.connect('activate', () => {
                 if (this.historyEntry.source.imageLinkUrl) {
-                    Utils.execCheck(['xdg-open', this.historyEntry.source.imageLinkUrl]).catch(error => {
+                    try {
+                        const uri = this.historyEntry.source.imageLinkUrl;
+                        const scheme = GLib.uri_parse_scheme(uri);
+                        if (!scheme)
+                            throw new Error('Image link does not have a URI scheme.');
+
+                        const command = scheme.toLowerCase() === 'file' ?
+                            ['xdg-open', uri] :
+                            getBrowserLaunchCommand(uri);
+                        Utils.execCheck(command).catch(error => {
+                            Logger.error(error, this);
+                        });
+                    } catch (error) {
                         Logger.error(error, this);
-                    });
+                    }
                 }
             });
 
