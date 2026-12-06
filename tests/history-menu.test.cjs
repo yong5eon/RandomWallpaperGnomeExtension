@@ -84,12 +84,12 @@ vm.runInThisContext(`(function (require, module, exports) { ${compiled}\n})`)(
 );
 const {HistoryElement} = moduleUnderTest.exports;
 
-test('기록의 Open은 출처 정보와 무관하게 로컬 경로를 전달한다', () => {
+test('기록의 Open Image는 출처 정보와 무관하게 로컬 경로를 전달한다', () => {
     for (const sourceInfo of [null, {author: null, authorUrl: null, source: null, sourceUrl: null, imageLinkUrl: 'https://example.test/image'}]) {
         calls.length = 0;
         const entry = {id: '1', timestamp: 0, path: '/cache/image with spaces.jpg', source: sourceInfo, adapter: null};
         const element = new HistoryElement(entry, 0);
-        element.menu.items.find(item => item.text === 'Open').activate();
+        element.menu.items.find(item => item.text === 'Open Image').activate();
         assert.deepEqual(calls, [['xdg-open', entry.path]]);
 
         if (sourceInfo) {
@@ -99,12 +99,12 @@ test('기록의 Open은 출처 정보와 무관하게 로컬 경로를 전달한
     }
 });
 
-test('Open 실행 오류를 기록한다', async () => {
+test('Open Image 실행 오류를 기록한다', async () => {
     const error = new Error('open failed');
     failure = error;
     const entry = {id: '1', timestamp: 0, path: '/cache/image.jpg', source: null, adapter: null};
     const element = new HistoryElement(entry, 0);
-    element.menu.items.find(item => item.text === 'Open').activate();
+    element.menu.items.find(item => item.text === 'Open Image').activate();
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(errors, [error]);
     failure = null;

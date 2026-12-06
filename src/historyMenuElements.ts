@@ -238,7 +238,7 @@ class HistoryElement extends PopupMenu.PopupSubMenuMenuItem {
             this.menu.addMenuItem(new PopupMenu.PopupMenuItem(_('Unknown Source')));
         }
 
-        const openImageItem = new PopupMenu.PopupMenuItem(_('Open'));
+        const openImageItem = new PopupMenu.PopupMenuItem(_('Open Image'));
         openImageItem.connect('activate', () => {
             Utils.execCheck(['xdg-open', this.historyEntry.path]).catch(error => {
                 Logger.error(error, this);

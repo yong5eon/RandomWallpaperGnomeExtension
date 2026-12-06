@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-06 14:01+0900\n"
+"POT-Creation-Date: 2026-12-06 17:41+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -28,10 +28,7 @@ msgid "Unknown Source"
 msgstr ""
 
 #: randomwallpaper@iflow.space/historyMenuElements.js:181
-#: randomwallpaper@iflow.space/prefs.js:208
-#: randomwallpaper@iflow.space/ui/localFolder.js:32
-#: randomwallpaper@iflow.space/ui/pageGeneral.ui:77
-msgid "Open"
+msgid "Open Image"
 msgstr ""
 
 #: randomwallpaper@iflow.space/historyMenuElements.js:189
@@ -124,6 +121,12 @@ msgstr ""
 #: randomwallpaper@iflow.space/prefs.js:206
 #: randomwallpaper@iflow.space/ui/localFolder.js:30
 msgid "Choose a Wallpaper Folder"
+msgstr ""
+
+#: randomwallpaper@iflow.space/prefs.js:208
+#: randomwallpaper@iflow.space/ui/localFolder.js:32
+#: randomwallpaper@iflow.space/ui/pageGeneral.ui:77
+msgid "Open"
 msgstr ""
 
 #: randomwallpaper@iflow.space/prefs.js:209
