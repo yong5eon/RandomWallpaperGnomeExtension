@@ -30,6 +30,8 @@ class RandomWallpaperMenu {
     private _historySection;
     private _panelMenu;
     private _wallpaperController;
+    private _historyUpdateSource: number | null = null;
+    private _previewPath: string | null = null;
 
     private previewSection = new PopupMenu.PopupMenuSection();
     private previewSeparator = new PopupMenu.PopupSeparatorMenuItem();
@@ -183,6 +185,11 @@ class RandomWallpaperMenu {
      * Remove the PanelMenu and remnants.
      */
     cleanup(): void {
+        if (this._historyUpdateSource !== null) {
+            GLib.source_remove(this._historyUpdateSource);
+            this._historyUpdateSource = null;
+        }
+        this._historySection.cancelUpdate();
         this.clearHistoryList();
         this._panelMenu.destroy();
 
@@ -207,9 +214,21 @@ class RandomWallpaperMenu {
     }
 
     /**
-     * Recreates the history list based on the history.
+     * 같은 메인 루프에서 들어온 갱신 요청을 하나로 합친다.
      */
     setHistoryList(): void {
+        if (this._historyUpdateSource !== null)
+            return;
+
+        this._historyUpdateSource = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._historyUpdateSource = null;
+            this._refreshHistoryList();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    private _refreshHistoryList(): void {
+        const started = GLib.get_monotonic_time();
         this._wallpaperController.update();
 
         const historyController = this._wallpaperController.getHistoryController();
@@ -217,6 +236,7 @@ class RandomWallpaperMenu {
 
         if (history.length === 0) {
             this.clearHistoryList();
+            Logger.info(`Timing history menu (0 entries): ${(GLib.get_monotonic_time() - started) / 1000} ms`, this);
             return;
         }
 
@@ -226,8 +246,9 @@ class RandomWallpaperMenu {
          * @param {HistoryEntry} _entry The left/unfocused history entry
          */
         const onLeave = (_entry: HistoryEntry): void => {
-            if (history.length > 0)
-                this.previewWidget.preview(history[0].path);
+            const current = this._wallpaperController.getHistoryController().getCurrentEntry();
+            if (current)
+                this.previewWidget.preview(current.path);
 
             this._wallpaperController.resetPreview();
         };
@@ -259,15 +280,20 @@ class RandomWallpaperMenu {
 
         this._historySection.updateList(history, onEnter, onLeave, onSelect);
 
-        this.previewWidget.preview(history[0].path);
+        if (this._previewPath !== history[0].path) {
+            this.previewWidget.preview(history[0].path);
+            this._previewPath = history[0].path;
+        }
         this.previewWidget.show();
         this.previewSeparator.show();
+        Logger.info(`Timing history menu dispatch (${history.length} entries): ${(GLib.get_monotonic_time() - started) / 1000} ms`, this);
     }
 
     /**
      * Remove the history section
      */
     clearHistoryList(): void {
+        this._previewPath = null;
         this.previewWidget.hide();
         this.previewSeparator.hide();
         this._historySection.clear();

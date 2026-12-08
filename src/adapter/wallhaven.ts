@@ -1,5 +1,6 @@
 import Gio from 'gi://Gio';
 import GdkPixbuf from 'gi://GdkPixbuf';
+import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -111,17 +112,25 @@ class WallhavenAdapter extends BaseAdapter {
 
         try {
             let requests = 0;
+            let restartedReuse = false;
             while (wallpaperResult.length < count) {
-                search.candidates = search.candidates.filter(candidate => !this._state.isUsed(candidate.id));
-
-                for (const candidate of [...search.candidates]) {
+                const exhausted = search.lastPage !== null && search.nextPage > search.lastPage;
+                const candidates = exhausted ? this._state.orderForReuse(search.candidates) : [...search.candidates];
+                let reused = 0;
+                for (const candidate of candidates) {
                     if (wallpaperResult.length >= count)
                         break;
-
-                    // 차단 목록은 캐시 생성 시점이 아니라 현재 소스 설정으로 평가한다.
-                    if (this._isImageBlocked(Utils.fileName(candidate.path)) || !this._state.reserve(candidate.id))
+                    if (exhausted && search.reuseAttempts.has(candidate.id))
                         continue;
 
+                    // 차단 목록은 캐시 생성 시점이 아니라 현재 소스 설정으로 평가한다.
+                    if (this._isImageBlocked(Utils.fileName(candidate.path)) || !this._state.reserve(candidate.id, exhausted))
+                        continue;
+
+                    if (this._state.isUsed(candidate.id)) {
+                        reused++;
+                        search.reuseAttempts.add(candidate.id);
+                    }
                     search.candidates.splice(search.candidates.indexOf(candidate), 1);
                     search.candidates.push(candidate);
                     const historyEntry = new HistoryEntry(null, this._sourceName, candidate.path);
@@ -129,12 +138,21 @@ class WallhavenAdapter extends BaseAdapter {
                     historyEntry.source.imageLinkUrl = candidate.url;
                     wallpaperResult.push(historyEntry);
                 }
+                if (reused > 0)
+                    Logger.info(`Wallhaven search exhausted: reusing ${reused} previously applied image(s), oldest first.`, this);
 
                 if (wallpaperResult.length >= count)
                     return wallpaperResult;
 
-                if (search.lastPage !== null && search.nextPage > search.lastPage)
-                    throw new Error('No unused Wallhaven images remain for this search.');
+                if (exhausted) {
+                    // 다운로드에 실패한 오래된 후보만 계속 고르지 않고 다음 후보에도 기회를 준다.
+                    if (!restartedReuse && search.reuseAttempts.size > 0) {
+                        search.reuseAttempts.clear();
+                        restartedReuse = true;
+                        continue;
+                    }
+                    throw new Error('No eligible Wallhaven images remain after excluding current, blocked and reserved images.');
+                }
                 if (requests >= 3)
                     throw new Error('Wallhaven search page limit reached (3 pages per request).');
 
@@ -192,7 +210,7 @@ class WallhavenAdapter extends BaseAdapter {
         search.nextPage++;
         const knownIds = new Set(search.candidates.map(candidate => candidate.id));
         for (const candidate of response.data) {
-            if (!knownIds.has(candidate.id) && !this._state.isUsed(candidate.id)) {
+            if (!knownIds.has(candidate.id)) {
                 search.candidates.push(candidate);
                 knownIds.add(candidate.id);
             }
@@ -217,39 +235,54 @@ class WallhavenAdapter extends BaseAdapter {
             request.request_headers.append('X-API-Key', apiKey);
 
         // start the download
-        const response_data_bytes = await this._bowl.send_and_receive(request);
+        const downloadStarted = GLib.get_monotonic_time();
+        const timingLabel = `Wallhaven ${downloadStarted}`;
+        let response_data_bytes: Uint8Array;
+        try {
+            response_data_bytes = await this._bowl.send_and_receive(request);
+        } finally {
+            Logger.info(`Timing ${timingLabel} network wait: ${(GLib.get_monotonic_time() - downloadStarted) / 1000} ms`, this);
+        }
         if (request.status_code !== 200)
             throw new Error(`Wallhaven download HTTP ${request.status_code}.`);
         if (response_data_bytes.length === 0)
             throw new Error('Empty Wallhaven image response.');
 
         const file = Gio.file_new_for_path(historyEntry.path);
-        const fstream = file.replace(null, false, Gio.FileCreateFlags.NONE, null);
+        const writeStarted = GLib.get_monotonic_time();
         try {
+            const fstream = file.replace(null, false, Gio.FileCreateFlags.NONE, null);
             try {
-                fstream.write_all(response_data_bytes, null);
-            } finally {
-                fstream.close(null);
+                try {
+                    fstream.write_all(response_data_bytes, null);
+                } finally {
+                    fstream.close(null);
+                }
+            } catch (error) {
+                try {
+                    file.delete(null);
+                } catch (deleteError) {
+                    throw new AggregateError(
+                        [error, deleteError],
+                        'Failed to download and clean up the Wallhaven image.',
+                        {cause: deleteError}
+                    );
+                }
+                throw error;
             }
-        } catch (error) {
-            try {
-                file.delete(null);
-            } catch (deleteError) {
-                throw new AggregateError(
-                    [error, deleteError],
-                    'Failed to download and clean up the Wallhaven image.',
-                    {cause: deleteError}
-                );
-            }
-            throw error;
+        } finally {
+            Logger.info(`Timing ${timingLabel} file write: ${(GLib.get_monotonic_time() - writeStarted) / 1000} ms`, this);
         }
 
         // HTTP 200인 HTML/손상 파일도 배경 적용 성공으로 오인하지 않는다.
+        const validationStarted = GLib.get_monotonic_time();
         try {
             GdkPixbuf.Pixbuf.new_from_file(historyEntry.path);
         } catch (error) {
             file.delete(null);
             throw new Error('Downloaded Wallhaven file is not a valid image.', {cause: error});
+        } finally {
+            Logger.info(`Timing ${timingLabel} image validation: ${(GLib.get_monotonic_time() - validationStarted) / 1000} ms`, this);
         }
 
         return historyEntry;

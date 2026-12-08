@@ -286,6 +286,8 @@ class HistoryElement extends PopupMenu.PopupSubMenuMenuItem {
     private _prefixLabel;
     private _container;
     private _dateLabel;
+    private _timeLabel;
+    private _displayedTimestamp: number;
 
     protected _setAsWallpaperItem;
 
@@ -305,6 +307,7 @@ class HistoryElement extends PopupMenu.PopupSubMenuMenuItem {
         this.historyId = this.historyEntry.id; // extend the actor with the historyId
 
         const timestamp = this.historyEntry.timestamp;
+        this._displayedTimestamp = timestamp;
         const date = new Date(timestamp);
 
         const timeString = date.toLocaleTimeString();
@@ -329,11 +332,11 @@ class HistoryElement extends PopupMenu.PopupSubMenuMenuItem {
         });
         this._container.add_child(this._dateLabel);
 
-        const timeLabel = new St.Label({
+        this._timeLabel = new St.Label({
             text: timeString,
             style_class: 'rwg-history-time',
         });
-        this._container.add_child(timeLabel);
+        this._container.add_child(this._timeLabel);
 
         this.actor.insert_child_above(this._container, this._prefixLabel);
 
@@ -455,6 +458,17 @@ class HistoryElement extends PopupMenu.PopupSubMenuMenuItem {
         // Disable scrolling in inner scrollView.
         // This causes the outer scrollView to be the only scrollable area.
         this.menu.actor.enableMouseScrolling = false;
+    }
+
+    updateEntry(entry: HistoryModule.HistoryEntry, index: number): void {
+        this._prefixLabel.set_text(`${index + 1}.`);
+        if (this._displayedTimestamp !== entry.timestamp) {
+            const date = new Date(entry.timestamp);
+            this._dateLabel.set_text(date.toLocaleDateString());
+            this._timeLabel.set_text(date.toLocaleTimeString());
+            this._displayedTimestamp = entry.timestamp;
+        }
+        this.historyEntry = entry;
     }
 
     private static readonly DEBOUNCE_DELAY: number = 150;
@@ -738,6 +752,11 @@ class StatusElement {
  * The history section holding multiple history elements.
  */
 class HistorySection extends PopupMenu.PopupMenuSection {
+    private _entries = new Map<string, HistoryElement>();
+    private _updateSource: number | null = null;
+    private _onEnter: (_entry: HistoryModule.HistoryEntry) => void = () => {};
+    private _onLeave: (_entry: HistoryModule.HistoryEntry) => void = () => {};
+    private _onSelect: (_entry: HistoryModule.HistoryEntry) => void = () => {};
     /**
      * Create a new history section.
      */
@@ -755,7 +774,7 @@ class HistorySection extends PopupMenu.PopupMenuSection {
     }
 
     /**
-     * Clear and rebuild the history element list using cached elements where possible.
+     * 기존 항목을 재사용하고 큰 목록은 여러 메인 루프 차례에 나눠 반영한다.
      *
      * @param {HistoryModule.HistoryEntry[]} history History list to rebuild from.
      * @param {(HistoryElement) => void} onEnter Function to call on menu element key-focus-in
@@ -768,18 +787,74 @@ class HistorySection extends PopupMenu.PopupMenuSection {
         onLeave: (_actor: HistoryModule.HistoryEntry) => void,
         onSelect: (_actor: HistoryModule.HistoryEntry) => void
     ): void {
-        this.removeAll();
+        this.cancelUpdate();
+        HistoryElement.cleanupDebounce();
+        this._onEnter = onEnter;
+        this._onLeave = onLeave;
+        this._onSelect = onSelect;
+        const wanted = new Set(history.map(entry => entry.id));
+        for (const [id, item] of this._entries) {
+            if (!wanted.has(id)) {
+                item.destroy();
+                this._entries.delete(id);
+            }
+        }
+        if (this._entries.size === 0)
+            this.removeAll();
 
-        for (let i = 0; i < history.length; i++) {
-            const historyID = history[i].id;
+        const started = GLib.get_monotonic_time();
+        let index = 0;
+        let created = 0;
+        let workMs = 0;
+        let maxBatchMs = 0;
+        // 초기 이력이 많아도 한 프레임에 모든 메뉴를 생성하지 않는다.
+        this._updateSource = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
+            const batchStarted = GLib.get_monotonic_time();
+            try {
+                let processed = 0;
+                while (index < history.length && processed < 4) {
+                    const entry = history[index];
+                    let item = this._entries.get(entry.id);
+                    if (!item) {
+                        item = new HistoryElement(entry, index);
+                        item.setCallbacks(
+                            value => this._onEnter(value),
+                            value => this._onLeave(value),
+                            value => this._onSelect(value)
+                        );
+                        this._entries.set(entry.id, item);
+                        this.addMenuItem(item, index);
+                        created++;
+                    } else {
+                        item.updateEntry(entry, index);
+                        this.moveMenuItem(item, index);
+                    }
+                    index++;
+                    processed++;
+                    if (GLib.get_monotonic_time() - batchStarted >= 4000)
+                        break;
+                }
+            } catch (error) {
+                this._updateSource = null;
+                Logger.error(error, this);
+                return GLib.SOURCE_REMOVE;
+            }
+            const batchMs = (GLib.get_monotonic_time() - batchStarted) / 1000;
+            workMs += batchMs;
+            maxBatchMs = Math.max(maxBatchMs, batchMs);
+            if (index < history.length)
+                return GLib.SOURCE_CONTINUE;
 
-            if (!historyID)
-                continue;
+            this._updateSource = null;
+            Logger.info(`Timing history menu (${history.length} entries, ${created} created): ${workMs} ms work, ${maxBatchMs} ms max batch, ${(GLib.get_monotonic_time() - started) / 1000} ms elapsed`, this);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
 
-            const newHistoryElement = new HistoryElement(history[i], i);
-            newHistoryElement.setCallbacks(onEnter, onLeave, onSelect);
-
-            this.addMenuItem(newHistoryElement, i);
+    cancelUpdate(): void {
+        if (this._updateSource !== null) {
+            GLib.source_remove(this._updateSource);
+            this._updateSource = null;
         }
     }
 
@@ -789,7 +864,8 @@ class HistorySection extends PopupMenu.PopupMenuSection {
     clear(): void {
         // ensure UI debounce timeouts are cleaned up
         HistoryElement.cleanupDebounce();
-
+        this.cancelUpdate();
+        this._entries.clear();
         this.removeAll();
 
         const noHistory = new PopupMenu.PopupMenuItem(_('No Wallpaper History'));

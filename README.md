@@ -83,6 +83,12 @@ Now, you should be able to activate the extension through the gnome-tweak-tool.
 You can follow the output of the extension with `./debug.sh`. Information should be printed using the existing logger class but can also be printed with `global.log()` (not recommended).
 To debug the `prefs.js` use `./debug.sh prefs`.
 
+배경화면 교체 진단 로그는 확장 설정의 로그 레벨을 `INFO` 이상으로 설정한 뒤 저장소 루트에서 `./debug.sh filtered`로 확인합니다. `Timing` 로그에는 이미지 선택·다운로드·적용, 이력 갱신과 전체 처리 시간이 밀리초로 표시됩니다. Wallhaven의 네트워크 대기와 파일 저장·이미지 검증 시간도 별도로 기록합니다. Shell 이벤트 루프 지연은 교체 처리 중 150ms 이상 늦어진 경우 기록하며, 원인이 반드시 이 확장이라는 뜻은 아닙니다. 전체 시간은 확장 프로그램의 교체 처리 시간이며 실제 화면 렌더링 완료 시간은 아닙니다.
+
+이력 메뉴는 기존 항목을 재사용하고 여러 차례에 나눠 갱신합니다. 따라서 교체 총 시간에는 지연 실행되는 메뉴 갱신 전체가 포함되지 않습니다. 메뉴 로그의 `created`는 새로 만든 항목 수이며 `work`는 실제 처리 시간 합계, `max batch`는 가장 오래 걸린 한 차례의 처리 시간, `elapsed`는 대기를 포함한 시간입니다. 첫 목록은 점진적으로 표시되며 갱신 중 새 요청이 오면 최신 이력으로 전환합니다.
+
+Wallhaven은 미사용 이미지를 우선하며 검색의 마지막 페이지까지 확인한 뒤에는 캐시된 해당 검색 후보에서 마지막 적용이 오래된 이미지부터 재사용합니다. 현재 GNOME 배경·잠금화면 URI가 가리키는 Wallhaven 파일, 차단 목록과 진행 중 예약은 계속 제외합니다. 외부 도구의 합성 배경은 원본 Wallhaven 파일 URI가 아니므로 구성 이미지까지 식별하지는 못합니다. 새 검색 조건이나 확장 재시작 시에는 검색 결과를 다시 조회하며, 사용 순서는 이력 삭제와 무관하게 유지합니다. 재사용 시 INFO에 `Wallhaven search exhausted: reusing ...`을 남깁니다. 네트워크 오류·rate limit·요청당 3페이지 제한은 소진으로 취급하지 않으며, 보호 대상만 남거나 요청 수만큼 후보가 없으면 기존 실패·부분 적용 처리를 유지합니다.
+
 ## Compiling individual parts
 ### Schemas
 This can be done with the command:

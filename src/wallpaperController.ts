@@ -45,6 +45,7 @@ class WallpaperController {
     private _historyController: HistoryModule.HistoryController;
     private _wallhavenState: WallhavenState;
     private _fetching = false;
+    private _timingMonitor: number | null = null;
     private _wallpaperManager = Utils.getWallpaperManager();
     private _autoFetch = {active: false, duration: 30};
     private _previewId: string | undefined;
@@ -164,6 +165,10 @@ class WallpaperController {
      * Clean up extension remnants.
      */
     cleanup(): void {
+        if (this._timingMonitor !== null) {
+            GLib.source_remove(this._timingMonitor);
+            this._timingMonitor = null;
+        }
         this._backendConnection.setBoolean('backend-connection-available', false);
 
         for (const observedValue of this._observedValues)
@@ -477,7 +482,28 @@ class WallpaperController {
             return;
         this._fetching = true;
 
+        const started = GLib.get_monotonic_time();
+        const monitorIntervalMs = 100;
+        const delayThresholdMs = 150;
+        let nextMonitorTime = started + monitorIntervalMs * 1000;
+        const monitorDelay = (): void => {
+            const now = GLib.get_monotonic_time();
+            const delayMs = (now - nextMonitorTime) / 1000;
+            if (delayMs >= delayThresholdMs)
+                Logger.info(`Timing Shell event loop delay: ${delayMs} ms`, this);
+            nextMonitorTime = now + monitorIntervalMs * 1000;
+        };
+        let monitor: number | null = null;
+        let outcome = 'failed';
+        let completedOutcome = 'failed';
+
         try {
+            monitor = GLib.timeout_add(GLib.PRIORITY_DEFAULT, monitorIntervalMs, () => {
+                monitorDelay();
+                return GLib.SOURCE_CONTINUE;
+            });
+            this._timingMonitor = monitor;
+            Logger.info('Timing wallpaper change started', this);
             this._startLoadingHooks.forEach(element => element());
             const failures: unknown[] = [];
             const changeType = this._settings.getInt('change-type') as Mode;
@@ -487,13 +513,26 @@ class WallpaperController {
             if (changeType === Mode.BACKGROUND_AND_LOCKSCREEN_INDEPENDENT)
                 monitorCount *= 2;
 
+            const currentUris = [
+                new SettingsModule.Settings('org.gnome.desktop.background'),
+                new SettingsModule.Settings('org.gnome.desktop.screensaver'),
+            ].flatMap(settings => settings.listKeys()
+                .filter(key => key === 'picture-uri' || key === 'picture-uri-dark')
+                .map(key => settings.getString(key)));
+            if (this.savedBackgroundURI)
+                currentUris.push(this.savedBackgroundURI);
+            this._wallhavenState.setCurrentImages(currentUris);
+
             const imageAdapters = this._getRandomAdapter(monitorCount);
 
+            const searchStarted = GLib.get_monotonic_time();
             const randomImagePromises = imageAdapters.map(element => {
                 return element.adapter.requestRandomImage(element.imageCount);
             });
             const newWallpapers = await Promise.allSettled(randomImagePromises);
+            Logger.info(`Timing image selection: ${(GLib.get_monotonic_time() - searchStarted) / 1000} ms`, this);
 
+            const fetchStarted = GLib.get_monotonic_time();
             const fetchPromises = newWallpapers.flatMap((object, index) => {
                 const fetchPromiseArray: Promise<HistoryModule.HistoryEntry>[] = [];
                 let array: HistoryModule.HistoryEntry[] = [];
@@ -533,6 +572,7 @@ class WallpaperController {
             // wait for all fetching images
             Logger.info(`Requesteing ${fetchPromises.length} new images.`, this);
             const newImageEntriesPromiseResults = await Promise.allSettled(fetchPromises);
+            Logger.info(`Timing image fetching: ${(GLib.get_monotonic_time() - fetchStarted) / 1000} ms`, this);
             for (const result of newImageEntriesPromiseResults) {
                 if (result.status === 'rejected') {
                     failures.push(result.reason);
@@ -563,8 +603,13 @@ class WallpaperController {
             const usedWallpaperPaths = this._fillDisplaysFromHistory(newWallpaperPaths, monitorCount);
             const appliedImageEntries = newImageEntries.filter(entry => usedWallpaperPaths.includes(entry.path));
 
+            const applyStarted = GLib.get_monotonic_time();
             try {
-                await this._wallpaperManager.setWallpaper(usedWallpaperPaths, changeType);
+                try {
+                    await this._wallpaperManager.setWallpaper(usedWallpaperPaths, changeType);
+                } finally {
+                    Logger.info(`Timing wallpaper apply: ${(GLib.get_monotonic_time() - applyStarted) / 1000} ms`, this);
+                }
             } catch (error) {
                 if (error instanceof WallpaperApplyError) {
                     const successfullyAppliedEntries = appliedImageEntries.filter(entry =>
@@ -574,6 +619,7 @@ class WallpaperController {
                 }
                 throw error;
             }
+            const historyStarted = GLib.get_monotonic_time();
             // 다운로드뿐 아니라 요청한 배경/잠금화면 적용이 모두 성공한 뒤 기록한다.
             this._historyController.insert(appliedImageEntries.reverse());
             this._wallhavenState.recordApplied(appliedImageEntries);
@@ -588,6 +634,7 @@ class WallpaperController {
                 if (id)
                     this._historyController.promoteToActive(id);
             });
+            Logger.info(`Timing history update: ${(GLib.get_monotonic_time() - historyStarted) / 1000} ms`, this);
 
             this._runPostCommands();
 
@@ -596,15 +643,26 @@ class WallpaperController {
                 if (failures.length > 0)
                     Notification.fetchWallpaperFailed(new AggregateError(failures, 'Some new wallpapers could not be fetched; missing displays were filled from history where available.'));
             }
+            completedOutcome = failures.length > 0 ? 'partial' : 'success';
         } catch (error) {
             Logger.error(error, this);
             if (this._settings.getBoolean('show-notifications'))
                 Notification.fetchWallpaperFailed(error);
         } finally {
             // 실패한 후보는 검색 캐시에 남겨 다음 요청에서 다시 시도할 수 있다.
-            this._wallhavenState.releaseReservations();
-            this._fetching = false;
-            this._stopLoadingHooks.forEach(element => element());
+            try {
+                this._wallhavenState.releaseReservations();
+                this._fetching = false;
+                this._stopLoadingHooks.forEach(element => element());
+                outcome = completedOutcome;
+            } finally {
+                if (monitor !== null && this._timingMonitor === monitor) {
+                    GLib.source_remove(monitor);
+                    this._timingMonitor = null;
+                    monitorDelay();
+                }
+                Logger.info(`Timing wallpaper change total (${outcome}): ${(GLib.get_monotonic_time() - started) / 1000} ms`, this);
+            }
         }
     }
 

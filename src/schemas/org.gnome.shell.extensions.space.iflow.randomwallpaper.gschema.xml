@@ -46,7 +46,7 @@
         <key type='as' name='wallhaven-used-ids'>
             <default>[]</default>
             <summary>사용한 Wallhaven ID</summary>
-            <description>성공적으로 적용한 Wallhaven ID를 이력 삭제와 무관하게 보관합니다.</description>
+            <description>성공적으로 적용한 Wallhaven ID를 오래된 적용 순서부터 보관합니다. 이력 삭제와 무관하게 유지하며 검색 소진 후 재사용 순서에 사용합니다.</description>
         </key>
 
         <key type='x' name='timer-last-trigger'>
