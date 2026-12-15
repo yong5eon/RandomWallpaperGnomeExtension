@@ -166,6 +166,12 @@ function getBrowserLaunchCommand(uri: string): string[] {
         throw new Error('The default browser launcher command is invalid.');
 
     const executable = GLib.path_get_basename(launcherArgs[0]);
+    if (appId === 're.sonny.Junction.desktop') {
+        if (executable !== 'flatpak')
+            throw new Error('The Junction launcher is not a supported Flatpak launcher.');
+        return getFlatpakBrowserLaunchCommand(appId, launcherArgs, uri);
+    }
+
     if (executable === 'flatpak')
         return getFlatpakBrowserLaunchCommand(appId, launcherArgs, uri);
 
@@ -193,7 +199,8 @@ function getFlatpakBrowserLaunchCommand(appId: string, launcherArgs: string[], u
         throw new Error('The default browser does not use a supported Flatpak launcher.');
 
     const normalizedAppId = appId.endsWith('.desktop') ? appId.slice(0, -'.desktop'.length) : appId;
-    const expectedCommand = flatpakBrowserCommands.get(normalizedAppId);
+    const isJunction = appId === 're.sonny.Junction.desktop';
+    const expectedCommand = isJunction ? 'junction' : flatpakBrowserCommands.get(normalizedAppId);
     if (!expectedCommand)
         throw new Error('The default Flatpak browser is not supported.');
 
@@ -201,19 +208,25 @@ function getFlatpakBrowserLaunchCommand(appId: string, launcherArgs: string[], u
     if (appIdIndex === -1)
         throw new Error('The default Flatpak launcher application ID does not match.');
 
-    validateFlatpakLauncherOptions(launcherArgs, appIdIndex, expectedCommand);
+    const commandCount = validateFlatpakLauncherOptions(launcherArgs, appIdIndex, expectedCommand);
+    if (isJunction && commandCount !== 1)
+        throw new Error('The Junction Flatpak command cannot be identified.');
 
     const forwardedArgs = launcherArgs.slice(appIdIndex + 1);
     if (!isSupportedFlatpakForwardingArgs(forwardedArgs))
         throw new Error('The default Flatpak launcher contains unsupported arguments.');
+
+    if (isJunction)
+        return ['xdg-open', `x-junction://${uri}`];
 
     const command = launcherArgs.slice(0, appIdIndex + 1).filter(argument => argument !== '--file-forwarding');
     command.push('--new-window', uri);
     return command;
 }
 
-function validateFlatpakLauncherOptions(launcherArgs: string[], appIdIndex: number, expectedCommand: string): void {
+function validateFlatpakLauncherOptions(launcherArgs: string[], appIdIndex: number, expectedCommand: string): number {
     let fileForwardingCount = 0;
+    let commandCount = 0;
     for (let index = 2; index < appIdIndex; index++) {
         const argument = launcherArgs[index];
         if (argument === '--file-forwarding') {
@@ -234,11 +247,14 @@ function validateFlatpakLauncherOptions(launcherArgs: string[], appIdIndex: numb
         }
         if (!optionValue || optionValue.startsWith('--'))
             throw new Error('The default Flatpak launcher has an invalid option value.');
-        if (optionName === '--command' && optionValue !== expectedCommand)
-            throw new Error('The default Flatpak browser command does not match its application.');
+        if (optionName === '--command') {
+            if (optionValue !== expectedCommand)
+                throw new Error('The default Flatpak browser command does not match its application.');
+            commandCount++;
+        }
     }
 
-    return;
+    return commandCount;
 }
 
 function isSupportedFlatpakForwardingArgs(forwardedArgs: string[]): boolean {
