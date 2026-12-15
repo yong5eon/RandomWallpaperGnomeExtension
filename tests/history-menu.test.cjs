@@ -282,6 +282,7 @@ function setDefaultUriHandler(id, commandLine) {
 
 test('기록의 Open Image는 로컬 경로를 전달하고 file URI는 xdg-open을 사용한다', () => {
     calls.length = 0;
+    setDefaultUriHandler('re.sonny.Junction.desktop', '/usr/bin/flatpak run --command=junction re.sonny.Junction %u');
     const element = createHistoryElement({
         author: null,
         authorUrl: null,
@@ -297,6 +298,59 @@ test('기록의 Open Image는 로컬 경로를 전달하고 file URI는 xdg-open
         ['xdg-open', '/cache/image with spaces.jpg'],
         ['xdg-open', 'file:///cache/image.jpg'],
     ]);
+});
+
+test('Open Image in Browser passes the original URI to Junction as one argument', () => {
+    calls.length = 0;
+    errors.length = 0;
+    const uri = 'https://example.test/image%20name?key=value&other=two#fragment';
+    setDefaultUriHandler(
+        're.sonny.Junction.desktop',
+        '/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=junction --file-forwarding re.sonny.Junction @@u %u @@'
+    );
+
+    createHistoryElement({imageLinkUrl: uri})
+        .menu.items.find(item => item.text === 'Open Image in Browser').activate();
+
+    assert.deepEqual(calls, [['xdg-open', `x-junction://${uri}`]]);
+    assert.deepEqual(errors, []);
+});
+
+test('Open Image in Browser rejects a Junction-like desktop ID', () => {
+    calls.length = 0;
+    errors.length = 0;
+    setDefaultUriHandler('re.sonny.Junction.other.desktop', '/usr/bin/flatpak run --command=junction re.sonny.Junction %u');
+
+    createHistoryElement({imageLinkUrl: 'https://example.test/image'})
+        .menu.items.find(item => item.text === 'Open Image in Browser').activate();
+
+    assert.deepEqual(calls, []);
+    assert.equal(errors.length, 1);
+});
+
+test('Open Image in Browser rejects unverified Junction launchers', () => {
+    calls.length = 0;
+    errors.length = 0;
+    const launchers = [
+        'junction %U',
+        'firefox %u',
+        '/usr/bin/flatpak-spawn run --command=junction re.sonny.Junction %u',
+        '/usr/bin/flatpak run re.sonny.Junction %u',
+        '/usr/bin/flatpak run --command=junction re.sonny.Other %u',
+        '/usr/bin/flatpak run --command=sh re.sonny.Junction %u',
+        '/usr/bin/flatpak run --command=junction --command=junction re.sonny.Junction %u',
+        '/usr/bin/flatpak run --command=junction --env=FOO=bar re.sonny.Junction %u',
+        '/usr/bin/flatpak run --command=junction re.sonny.Junction --wrapper %u',
+    ];
+
+    for (const commandLine of launchers) {
+        setDefaultUriHandler('re.sonny.Junction.desktop', commandLine);
+        createHistoryElement({imageLinkUrl: 'https://example.test/image'})
+            .menu.items.find(item => item.text === 'Open Image in Browser').activate();
+    }
+
+    assert.deepEqual(calls, []);
+    assert.equal(errors.length, launchers.length);
 });
 
 test('Open Image in Browser opens all supported native browsers in a new window', () => {
@@ -403,6 +457,20 @@ test('Open Image in Browser logs browser launch failures', async () => {
     const error = new Error('browser launch failed');
     failure = error;
     setDefaultUriHandler('firefox.desktop', 'firefox %u');
+    createHistoryElement({imageLinkUrl: 'https://example.test/image'})
+        .menu.items.find(item => item.text === 'Open Image in Browser').activate();
+
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(errors, [error]);
+    failure = null;
+});
+
+test('Open Image in Browser logs Junction launch failures', async () => {
+    calls.length = 0;
+    errors.length = 0;
+    const error = new Error('Junction launch failed');
+    failure = error;
+    setDefaultUriHandler('re.sonny.Junction.desktop', '/usr/bin/flatpak run --command=junction re.sonny.Junction %u');
     createHistoryElement({imageLinkUrl: 'https://example.test/image'})
         .menu.items.find(item => item.text === 'Open Image in Browser').activate();
 
