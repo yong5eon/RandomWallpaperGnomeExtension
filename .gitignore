@@ -11,6 +11,6 @@ randomwallpaper@iflow.space.shell-extension.zip
 node_modules/
 
 # Skill
+.tasks/
 tasks/
-stack/
 tmp/

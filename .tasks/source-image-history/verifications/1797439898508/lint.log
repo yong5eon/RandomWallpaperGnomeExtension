@@ -1,7 +1,0 @@
-
-src/wallpaperController.ts
-  508:5   warning  Async method 'fetchNewWallpaper' has a complexity of 25. Maximum allowed is 20  complexity
-  513:13  error    Unexpected `await` inside a loop                                                no-await-in-loop
-
-✖ 2 problems (1 error, 1 warning)
-

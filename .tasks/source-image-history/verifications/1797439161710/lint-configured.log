@@ -1,9 +1,0 @@
-
-src/adapter/wallhaven.ts
-  303:5  warning  Method '_isWallhavenResponse' has a complexity of 31. Maximum allowed is 20  complexity
-
-src/wallpaperController.ts
-  507:5  warning  Async method 'fetchNewWallpaper' has a complexity of 24. Maximum allowed is 20  complexity
-
-✖ 2 problems (0 errors, 2 warnings)
-

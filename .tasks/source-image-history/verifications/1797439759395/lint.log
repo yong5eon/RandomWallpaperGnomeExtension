@@ -1,6 +1,0 @@
-
-src/wallpaperController.ts
-  508:5  warning  Async method 'fetchNewWallpaper' has a complexity of 25. Maximum allowed is 20  complexity
-
-✖ 1 problem (0 errors, 1 warning)
-
