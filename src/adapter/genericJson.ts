@@ -96,7 +96,8 @@ class GenericJsonAdapter extends BaseAdapter {
 
             this.fillEntryMeta(historyEntry, response_body, resolvedPath)
 
-            if (!this._includesWallpaper(wallpaperResult, historyEntry.source.imageDownloadUrl))
+            if (!this._includesWallpaper(wallpaperResult, historyEntry.source.imageDownloadUrl) &&
+                this._reserveImage(historyEntry.source.imageDownloadUrl))
                 wallpaperResult.push(historyEntry);
         }
 
@@ -155,7 +156,7 @@ class GenericJsonAdapter extends BaseAdapter {
             try {
                 // This should run sequentially
                 // eslint-disable-next-line no-await-in-loop
-                historyArray = await this._getHistoryEntry(count);
+                historyArray = await this._getHistoryEntry(count - wallpaperResult.length);
             } catch (error) {
                 Logger.warn('Failed getting image', this);
 

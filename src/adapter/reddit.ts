@@ -113,9 +113,10 @@ class RedditAdapter extends BaseAdapter {
             throw wallpaperResult;
         }
 
-        for (let i = 0; i < filteredSubmissions.length && wallpaperResult.length < count; i++) {
-            const random = Utils.getRandomNumber(filteredSubmissions.length);
-            const submission = filteredSubmissions[random].data;
+        for (const item of Utils.shuffleArray(filteredSubmissions)) {
+            if (wallpaperResult.length >= count)
+                break;
+            const submission = item.data;
             const imageDownloadUrl = this._ampDecode(submission.preview.images[0].source.url);
 
             if (this._isImageBlocked(Utils.fileName(imageDownloadUrl)))
@@ -125,7 +126,8 @@ class RedditAdapter extends BaseAdapter {
             historyEntry.source.sourceUrl = `https://www.reddit.com/${submission.subreddit_name_prefixed}`;
             historyEntry.source.imageLinkUrl = `https://www.reddit.com/${submission.permalink}`;
 
-            if (!this._includesWallpaper(wallpaperResult, historyEntry.source.imageDownloadUrl))
+            if (!this._includesWallpaper(wallpaperResult, historyEntry.source.imageDownloadUrl) &&
+                this._reserveImage(historyEntry.source.imageDownloadUrl))
                 wallpaperResult.push(historyEntry);
         }
 

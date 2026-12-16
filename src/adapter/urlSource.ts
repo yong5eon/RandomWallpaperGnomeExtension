@@ -33,12 +33,10 @@ class UrlSourceAdapter extends BaseAdapter {
      * @returns {HistoryEntry[]} Array of crafted HistoryEntries
      * @throws {HistoryEntry[]} Array of crafted historyEntries, can be empty
      */
-    requestRandomImage(count: number): Promise<HistoryEntry[]> {
+    async requestRandomImage(count: number): Promise<HistoryEntry[]> {
         const wallpaperResult: HistoryEntry[] = [];
 
-        let requestedEntries = 1;
-        if (this._settings.getBoolean('different-images'))
-            requestedEntries = count;
+        const requestedEntries = 1;
 
         const imageDownloadUrl = this._settings.getString('image-url');
         let authorName: string | null = this._settings.getString('author-name');
@@ -50,6 +48,8 @@ class UrlSourceAdapter extends BaseAdapter {
             Logger.error('Missing download url', this);
             throw wallpaperResult;
         }
+        if (!this._reserveImage(imageDownloadUrl))
+            throw wallpaperResult;
 
         if (authorName === '')
             authorName = null;
@@ -73,7 +73,9 @@ class UrlSourceAdapter extends BaseAdapter {
             wallpaperResult.push(historyEntry);
         }
 
-        return Promise.resolve(wallpaperResult);
+        if (wallpaperResult.length < count)
+            throw wallpaperResult;
+        return wallpaperResult;
     }
 }
 

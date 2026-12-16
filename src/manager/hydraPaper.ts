@@ -4,6 +4,7 @@ import * as Utils from '../utils.js';
 import {Settings} from './../settings.js';
 
 import {ExternalWallpaperManager} from './externalWallpaperManager.js';
+import {WallpaperApplyError} from './wallpaperManager.js';
 
 // https://gjs.guide/guides/gjs/asynchronous-programming.html#promisify-helper
 Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async', 'communicate_utf8_finish');
@@ -27,7 +28,11 @@ class HydraPaper extends ExternalWallpaperManager {
      */
     protected async _setBackground(wallpaperPaths: string[]): Promise<void> {
         await this._createCommandAndRun(wallpaperPaths);
-        await this._syncColorModes(this._backgroundSettings, this._backgroundSettings);
+        try {
+            await this._syncColorModes(this._backgroundSettings, this._backgroundSettings);
+        } catch (error) {
+            throw new WallpaperApplyError(wallpaperPaths, error);
+        }
     }
 
     /**
@@ -43,13 +48,17 @@ class HydraPaper extends ExternalWallpaperManager {
 
         await this._createCommandAndRun(wallpaperPaths);
 
-        this._screensaverSettings.setString('picture-options', 'spanned');
-        await this._syncColorModes(this._screensaverSettings, this._backgroundSettings);
+        try {
+            this._screensaverSettings.setString('picture-options', 'spanned');
+            await this._syncColorModes(this._screensaverSettings, this._backgroundSettings);
 
-        // HydraPaper possibly changed these, change them back
-        this._backgroundSettings.setString('picture-uri', tmpBackground);
-        this._backgroundSettings.setString('picture-uri-dark', tmpBackgroundDark);
-        this._backgroundSettings.setString('picture-options', tmpMode);
+            // HydraPaper possibly changed these, change them back
+            this._backgroundSettings.setString('picture-uri', tmpBackground);
+            this._backgroundSettings.setString('picture-uri-dark', tmpBackgroundDark);
+            this._backgroundSettings.setString('picture-options', tmpMode);
+        } catch (error) {
+            throw new WallpaperApplyError(wallpaperPaths, error);
+        }
     }
 
     /**

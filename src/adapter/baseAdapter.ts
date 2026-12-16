@@ -1,10 +1,12 @@
 import Gio from 'gi://Gio';
+import GdkPixbuf from 'gi://GdkPixbuf';
 
 import * as SettingsModule from './../settings.js';
 
 import {HistoryEntry} from './../history.js';
 import {Logger} from './../logger.js';
 import {SoupBowl} from './../soupBowl.js';
+import type {WallhavenState} from './../wallhavenState.js';
 
 /**
  * Abstract base adapter for subsequent classes to implement.
@@ -15,6 +17,8 @@ abstract class BaseAdapter {
     protected _generalSettings: SettingsModule.Settings;
     protected _settings: SettingsModule.Settings;
     protected _sourceName: string;
+    private _selectionState: WallhavenState | null = null;
+    private _selectionSourceId: string;
 
     /**
      * Create a new base adapter.
@@ -40,6 +44,7 @@ abstract class BaseAdapter {
 
         this._settings = new SettingsModule.Settings(params.schemaID, params.schemaPath);
         this._sourceName = params.name ?? params.defaultName;
+        this._selectionSourceId = params.id;
 
         this._generalSettings = new SettingsModule.Settings(
             SettingsModule.RWG_SETTINGS_SCHEMA_SOURCES_GENERAL,
@@ -56,6 +61,16 @@ abstract class BaseAdapter {
      */
     abstract requestRandomImage (_count: number): Promise<HistoryEntry[]>;
 
+    setSelectionState(state: WallhavenState): void {
+        this._selectionState = state;
+    }
+
+    protected _reserveImage(url: string): boolean {
+        if (!this._selectionState)
+            throw new Error('Image selection state is not configured.');
+        return this._selectionState.reserve(this._selectionSourceId, url);
+    }
+
     /**
      * Fetches an image according to a given HistoryEntry.
      *
@@ -66,21 +81,30 @@ abstract class BaseAdapter {
      * @returns {Promise<HistoryEntry>} unaltered HistoryEntry
      */
     async fetchFile(historyEntry: HistoryEntry): Promise<HistoryEntry> {
+        const request = this._bowl.newGetMessage(historyEntry.source.imageDownloadUrl);
+        const response_data_bytes = await this._bowl.send_and_receive(request);
+        if (request.status_code !== 200)
+            throw new Error(`Image download HTTP ${request.status_code}.`);
+        if (!response_data_bytes || response_data_bytes.length === 0)
+            throw new Error('Empty image response.');
+
         const file = Gio.file_new_for_path(historyEntry.path);
         const fstream = file.replace(null, false, Gio.FileCreateFlags.NONE, null);
-
-        // craft new message from details
-        const request = this._bowl.newGetMessage(historyEntry.source.imageDownloadUrl);
-
-        // start the download
-        const response_data_bytes = await this._bowl.send_and_receive(request);
-        if (!response_data_bytes) {
-            fstream.close(null);
-            throw new Error('Not a valid image response');
+        try {
+            try {
+                fstream.write_all(response_data_bytes, null);
+            } finally {
+                fstream.close(null);
+            }
+            GdkPixbuf.Pixbuf.new_from_file(historyEntry.path);
+        } catch (error) {
+            try {
+                file.delete(null);
+            } catch (deleteError) {
+                throw new AggregateError([error, deleteError], 'Failed to download and clean up the image.', {cause: deleteError});
+            }
+            throw new Error('Failed to save a valid image.', {cause: error});
         }
-
-        fstream.write(response_data_bytes, null);
-        fstream.close(null);
 
         return historyEntry;
     }

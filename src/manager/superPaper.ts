@@ -1,6 +1,7 @@
 import * as Utils from '../utils.js';
 
 import {ExternalWallpaperManager} from './externalWallpaperManager.js';
+import {WallpaperApplyError} from './wallpaperManager.js';
 
 /**
  * Wrapper for Superpaper using it as a manager.
@@ -31,13 +32,17 @@ class Superpaper extends ExternalWallpaperManager {
 
         await this._createCommandAndRun(wallpaperPaths);
 
-        this._screensaverSettings.setString('picture-options', 'spanned');
-        Utils.setPictureUriOfSettingsObject(this._screensaverSettings, this._backgroundSettings.getString('picture-uri-dark'));
+        try {
+            this._screensaverSettings.setString('picture-options', 'spanned');
+            Utils.setPictureUriOfSettingsObject(this._screensaverSettings, this._backgroundSettings.getString('picture-uri-dark'));
 
-        // Superpaper possibly changed these, change them back
-        this._backgroundSettings.setString('picture-uri', tmpBackground);
-        this._backgroundSettings.setString('picture-uri-dark', tmpBackgroundDark);
-        this._backgroundSettings.setString('picture-options', tmpMode);
+            // Superpaper possibly changed these, change them back
+            this._backgroundSettings.setString('picture-uri', tmpBackground);
+            this._backgroundSettings.setString('picture-uri-dark', tmpBackgroundDark);
+            this._backgroundSettings.setString('picture-options', tmpMode);
+        } catch (error) {
+            throw new WallpaperApplyError(wallpaperPaths, error);
+        }
     }
 
     // https://github.com/hhannine/superpaper/blob/master/docs/cli-usage.md

@@ -46,7 +46,13 @@
         <key type='as' name='wallhaven-used-ids'>
             <default>[]</default>
             <summary>사용한 Wallhaven ID</summary>
-            <description>성공적으로 적용한 Wallhaven ID를 오래된 적용 순서부터 보관합니다. 이력 삭제와 무관하게 유지하며 검색 소진 후 재사용 순서에 사용합니다.</description>
+            <description>이전 버전의 공통 Wallhaven 사용 기록입니다. 현재 중복 판정에는 사용하지 않습니다.</description>
+        </key>
+
+        <key type='as' name='source-used-images'>
+            <default>[]</default>
+            <summary>소스별 사용 이미지</summary>
+            <description>소스 ID와 적용된 이미지 식별값을 JSON 쌍으로 보관합니다.</description>
         </key>
 
         <key type='x' name='timer-last-trigger'>

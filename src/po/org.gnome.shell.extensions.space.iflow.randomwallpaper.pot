@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-16 03:21+0900\n"
+"POT-Creation-Date: 2026-12-17 02:02+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18,66 +18,66 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:298
+#: randomwallpaper@iflow.space/historyMenuElements.js:299
 msgid "Open Image in Browser"
 msgstr ""
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:321
+#: randomwallpaper@iflow.space/historyMenuElements.js:322
 #: randomwallpaper@iflow.space/notifications.js:13
 msgid "Unknown Source"
 msgstr ""
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:323
+#: randomwallpaper@iflow.space/historyMenuElements.js:324
 msgid "Open Image"
 msgstr ""
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:331
+#: randomwallpaper@iflow.space/historyMenuElements.js:332
 msgid "Set As Wallpaper"
 msgstr ""
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:336
+#: randomwallpaper@iflow.space/historyMenuElements.js:337
 msgid "Save for Later"
 msgstr ""
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:348
+#: randomwallpaper@iflow.space/historyMenuElements.js:349
 msgid "Already Saved!"
 msgstr ""
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:359
+#: randomwallpaper@iflow.space/historyMenuElements.js:360
 msgid "Add to Blocklist"
 msgstr ""
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:539
+#: randomwallpaper@iflow.space/historyMenuElements.js:550
 #: randomwallpaper@iflow.space/notifications.js:15
 msgid "New Wallpaper"
 msgstr ""
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:555
+#: randomwallpaper@iflow.space/historyMenuElements.js:566
 #, javascript-format
 msgid "%d hour"
 msgid_plural "%d hours"
 msgstr[0] ""
 msgstr[1] ""
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:556
+#: randomwallpaper@iflow.space/historyMenuElements.js:567
 #, javascript-format
 msgid "%d minute"
 msgid_plural "%d minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:558
+#: randomwallpaper@iflow.space/historyMenuElements.js:569
 #: randomwallpaper@iflow.space/manager/wallpaperManager.js:91
 #: randomwallpaper@iflow.space/manager/wallpaperManager.js:94
 msgid "and"
 msgstr ""
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:558
-#: randomwallpaper@iflow.space/historyMenuElements.js:560
+#: randomwallpaper@iflow.space/historyMenuElements.js:569
+#: randomwallpaper@iflow.space/historyMenuElements.js:571
 msgid "remaining"
 msgstr ""
 
-#: randomwallpaper@iflow.space/historyMenuElements.js:651
+#: randomwallpaper@iflow.space/historyMenuElements.js:724
 msgid "No Wallpaper History"
 msgstr ""
 

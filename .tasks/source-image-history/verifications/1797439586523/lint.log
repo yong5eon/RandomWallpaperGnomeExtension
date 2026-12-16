@@ -1,0 +1,9 @@
+
+src/manager/externalWallpaperManager.ts
+  48:5  warning  Async method 'setWallpaper' has a complexity of 23. Maximum allowed is 20  complexity
+
+src/wallpaperController.ts
+  507:5  warning  Async method 'fetchNewWallpaper' has a complexity of 24. Maximum allowed is 20  complexity
+
+✖ 2 problems (0 errors, 2 warnings)
+

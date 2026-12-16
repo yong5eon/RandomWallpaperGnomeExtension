@@ -34,11 +34,13 @@ Install and try the extension at [extensions.gnome.org](https://extensions.gnome
 * Execute a custom command after every new wallpaper ([Examples](https://github.com/ifl0w/RandomWallpaperGnome3/wiki/Post-commands))
 * Request new wallpapers with a keyboard shortcut/hotkey ([Guide](https://github.com/ifl0w/RandomWallpaperGnome3/wiki/Creating-a-shortcut---hotkey))
 
-## Wallhaven 중복 방지
+## 소스별 중복 방지
 
-Wallhaven 배경을 적용하면 해당 이미지 ID를 별도로 보관하고 이후 새 배경 검색에서 제외합니다. 이 기록은 이력 길이와 이력 삭제의 영향을 받지 않습니다. 기존 이력에서 식별할 수 있는 Wallhaven 이미지도 제외하지만 이미 삭제된 이력은 복구할 수 없습니다.
+성공적으로 적용한 이미지는 각 소스별로 기록하고 이후 해당 소스에서 새 이미지를 가져올 때 제외합니다. Wallhaven은 이미지 ID를, 다른 소스는 이미지 URL을 사용합니다. 같은 URL에서 이미지 내용이 바뀌어도 같은 이미지로 취급하므로 고정 URL 소스는 이력을 비우기 전까지 다시 가져오지 않습니다.
 
-검색 결과의 남은 후보와 random seed는 확장이 실행되는 동안 재사용합니다. 검색 설정이 바뀌면 검색 진행 상태만 초기화하며 사용 기록은 유지합니다. 미사용 이미지를 찾지 못하면 요청을 제한하고 오류를 기록합니다. 실패 알림은 기존 알림 설정을 따릅니다.
+기록은 이력 길이와 무관하게 유지되며 확장을 다시 시작해도 남습니다. 이력을 비우면 모든 소스의 사용 기록과 검색 진행 상태도 초기화됩니다. 이미지를 가져오는 중에 이력을 비우면 가져오기가 끝난 후 초기화합니다. 기존 Wallhaven 공통 기록은 새로운 소스별 기록에 적용되지 않습니다.
+
+미사용 이미지를 찾지 못하면 이미 사용한 이미지를 새 이미지로 다시 가져오지 않고 오류를 기록합니다. 이력에서 직접 선택하거나 다중 화면의 부족한 자리를 기존 이력으로 채우는 동작은 유지됩니다. 실패 알림은 기존 알림 설정을 따릅니다.
 
 ## Installation
 ### Release Archives
@@ -87,7 +89,7 @@ To debug the `prefs.js` use `./debug.sh prefs`.
 
 이력 메뉴는 기존 항목을 재사용하고 여러 차례에 나눠 갱신합니다. 따라서 교체 총 시간에는 지연 실행되는 메뉴 갱신 전체가 포함되지 않습니다. 메뉴 로그의 `created`는 새로 만든 항목 수이며 `work`는 실제 처리 시간 합계, `max batch`는 가장 오래 걸린 한 차례의 처리 시간, `elapsed`는 대기를 포함한 시간입니다. 첫 목록은 점진적으로 표시되며 갱신 중 새 요청이 오면 최신 이력으로 전환합니다.
 
-Wallhaven은 미사용 이미지를 우선하며 검색의 마지막 페이지까지 확인한 뒤에는 캐시된 해당 검색 후보에서 마지막 적용이 오래된 이미지부터 재사용합니다. 현재 GNOME 배경·잠금화면 URI가 가리키는 Wallhaven 파일, 차단 목록과 진행 중 예약은 계속 제외합니다. 외부 도구의 합성 배경은 원본 Wallhaven 파일 URI가 아니므로 구성 이미지까지 식별하지는 못합니다. 새 검색 조건이나 확장 재시작 시에는 검색 결과를 다시 조회하며, 사용 순서는 이력 삭제와 무관하게 유지합니다. 재사용 시 INFO에 `Wallhaven search exhausted: reusing ...`을 남깁니다. 네트워크 오류·rate limit·요청당 3페이지 제한은 소진으로 취급하지 않으며, 보호 대상만 남거나 요청 수만큼 후보가 없으면 기존 실패·부분 적용 처리를 유지합니다.
+Wallhaven의 검색 후보와 random seed, 페이지 진행 상태는 확장이 실행되는 동안 소스와 검색 조건별로 유지됩니다. 검색 설정이 바뀌면 해당 검색 진행 상태만 초기화하며 소스의 사용 기록은 유지합니다. 네트워크 오류·rate limit·요청당 3페이지 제한은 검색 소진과 구분하여 실패로 처리합니다.
 
 ## Compiling individual parts
 ### Schemas

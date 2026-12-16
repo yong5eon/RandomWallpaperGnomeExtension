@@ -71,6 +71,7 @@ class HistoryEntry {
  * Controls the history and related code parts.
  */
 class HistoryController {
+    private static _unsavedCurrent: HistoryEntry | null = null;
     history: HistoryEntry[] = [];
     size = 10;
 
@@ -97,11 +98,15 @@ class HistoryController {
      * @param {HistoryEntry[]} historyElements Array of elements to insert
      */
     insert(historyElements: HistoryEntry[]): void {
+        if (historyElements.length > 0)
+            HistoryController._unsavedCurrent = historyElements[historyElements.length - 1];
+        this.load();
         for (const historyElement of historyElements)
             this.history.unshift(historyElement);
 
         this._deleteOldPictures();
         this.save();
+        HistoryController._unsavedCurrent = null;
     }
 
     /**
@@ -120,7 +125,9 @@ class HistoryController {
         this.history = this.history.sort((elem1, elem2) => {
             return elem1.timestamp < elem2.timestamp ? 1 : 0;
         });
+        HistoryController._unsavedCurrent = element;
         this.save();
+        HistoryController._unsavedCurrent = null;
 
         return true;
     }
@@ -206,7 +213,14 @@ class HistoryController {
      * This function clears the cache folder, ignoring if the image appears in the history or not.
      */
     clear(): void {
-        const firstHistoryElement = this.history[0];
+        this.load();
+        const firstHistoryElement = HistoryController._unsavedCurrent ?? this.history[0];
+
+        if (!firstHistoryElement) {
+            this.save();
+            HistoryController._unsavedCurrent = null;
+            return;
+        }
 
         this.history = [];
 
@@ -230,6 +244,7 @@ class HistoryController {
         } while (fileInfo);
 
         this.save();
+        HistoryController._unsavedCurrent = null;
     }
 
     /**

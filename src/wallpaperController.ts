@@ -37,6 +37,8 @@ interface RandomAdapterResult {
  * The main wallpaper handler.
  */
 class WallpaperController {
+    private static _activeFetch: Promise<void> | null = null;
+    private static _pendingHistoryClear: WallpaperController | null = null;
     wallpaperLocation: string;
 
     private _backendConnection = new SettingsModule.Settings(SettingsModule.RWG_SETTINGS_SCHEMA_BACKEND_CONNECTION);
@@ -45,6 +47,7 @@ class WallpaperController {
     private _historyController: HistoryModule.HistoryController;
     private _wallhavenState: WallhavenState;
     private _fetching = false;
+    private _disposed = false;
     private _timingMonitor: number | null = null;
     private _wallpaperManager = Utils.getWallpaperManager();
     private _autoFetch = {active: false, duration: 30};
@@ -86,7 +89,7 @@ class WallpaperController {
         GLib.mkdir_with_parents(this.wallpaperLocation, mode);
 
         this._historyController = new HistoryModule.HistoryController(this.wallpaperLocation);
-        this._wallhavenState = new WallhavenState(this._settings, this._historyController.history);
+        this._wallhavenState = new WallhavenState(this._settings);
 
         // Bring values to defined state
         this._backendConnection.setBoolean('clear-history', false);
@@ -165,6 +168,7 @@ class WallpaperController {
      * Clean up extension remnants.
      */
     cleanup(): void {
+        this._disposed = true;
         if (this._timingMonitor !== null) {
             GLib.source_remove(this._timingMonitor);
             this._timingMonitor = null;
@@ -234,7 +238,6 @@ class WallpaperController {
      */
     private _updateHistory(): void {
         this._historyController.load();
-        this._wallhavenState.recordApplied(this._historyController.history);
     }
 
     /**
@@ -272,7 +275,7 @@ class WallpaperController {
      *
      * A single adapter can be assigned for multiple images so you may get less than $count adapter back.
      *
-     * Returns a default UnsplashAdapter in case of failure.
+     * Returns a default WallhavenAdapter in case of failure.
      *
      * @param {number} count The amount of wallpaper requested
      * @returns {RandomAdapterResult[]} Array of info objects how many images are needed for each adapter
@@ -292,16 +295,16 @@ class WallpaperController {
         }
 
         /**
-         * Check if we've chosen the same adapter type before.
+         * Check if we've chosen the same source before.
          *
          * @param {RandomAdapterResult[]} array Array of already chosen adapter
          * @param {number} type Type of the source
-         * @param {string} id Source ID (Wallhaven의 차단 설정과 검색 상태를 구분)
+         * @param {string} id Source ID
          * @returns {RandomAdapterResult | null} Found adapter or null
          */
         function _arrayIncludes(array: RandomAdapterResult[], type: number, id: string): RandomAdapterResult | null {
             for (const element of array) {
-                if (element.type === type && (type !== Utils.SourceType.WALLHAVEN || element.id === id))
+                if (element.type === type && element.id === id)
                     return element;
             }
             return null;
@@ -315,6 +318,7 @@ class WallpaperController {
             let imageSourceAdapter: BaseAdapter;
             const sourceName = settingsGeneral.getString('name');
             let sourceType = settingsGeneral.getInt('type');
+            let resultId = sourceID;
 
             const availableAdapter = _arrayIncludes(randomAdapterResult, sourceType, sourceID);
             if (availableAdapter) {
@@ -345,17 +349,25 @@ class WallpaperController {
                 default:
                     imageSourceAdapter = new WallhavenAdapter(null, null, this._wallhavenState);
                     sourceType = Utils.SourceType.WALLHAVEN;
+                    resultId = '-1';
                     break;
                 }
             } catch (error) {
                 Logger.warn(`Fetching with default settings due to error (err: ${String(error)}).`, this);
                 imageSourceAdapter = new WallhavenAdapter(null, null, this._wallhavenState);
                 sourceType = Utils.SourceType.WALLHAVEN;
+                resultId = '-1';
             }
 
+            const fallbackAdapter = _arrayIncludes(randomAdapterResult, sourceType, resultId);
+            if (fallbackAdapter) {
+                fallbackAdapter.imageCount++;
+                continue;
+            }
+            imageSourceAdapter.setSelectionState(this._wallhavenState);
             randomAdapterResult.push({
                 adapter: imageSourceAdapter,
-                id: sourceID,
+                id: resultId,
                 type: sourceType,
                 imageCount: 1,
             });
@@ -473,14 +485,47 @@ class WallpaperController {
         });
     }
 
+    private _recordApplied(entries: HistoryModule.HistoryEntry[]): void {
+        if (entries.length === 0)
+            return;
+
+        const failures: unknown[] = [];
+        try {
+            this._wallhavenState.recordApplied(entries);
+        } catch (error) {
+            failures.push(error);
+        }
+        try {
+            this._historyController.insert([...entries].reverse());
+        } catch (error) {
+            failures.push(error);
+        }
+        if (failures.length > 0)
+            throw new AggregateError(failures, 'Wallpaper was applied, but saving its history failed.');
+    }
+
     /**
      * Fetch fresh wallpaper.
      */
     async fetchNewWallpaper(): Promise<void> {
+        if (this._disposed)
+            throw new Error('Wallpaper request cancelled because the extension is disabled.');
         // 타이머·메뉴·설정 요청이 겹쳐도 진행 중인 선택/적용을 중복 실행하지 않는다.
         if (this._fetching)
             return;
         this._fetching = true;
+        while (WallpaperController._activeFetch) {
+            // eslint-disable-next-line no-await-in-loop -- 다른 대기 요청이 먼저 시작할 수 있다.
+            await WallpaperController._activeFetch;
+            if (this._disposed) {
+                this._fetching = false;
+                throw new Error('Wallpaper request cancelled because the extension is disabled.');
+            }
+        }
+        let finishFetch!: () => void;
+        WallpaperController._activeFetch = new Promise(resolve => {
+            finishFetch = resolve;
+        });
 
         const started = GLib.get_monotonic_time();
         const monitorIntervalMs = 100;
@@ -496,6 +541,8 @@ class WallpaperController {
         let monitor: number | null = null;
         let outcome = 'failed';
         let completedOutcome = 'failed';
+        let fetchFailure: unknown;
+        let fetchFailed = false;
 
         try {
             monitor = GLib.timeout_add(GLib.PRIORITY_DEFAULT, monitorIntervalMs, () => {
@@ -505,6 +552,7 @@ class WallpaperController {
             this._timingMonitor = monitor;
             Logger.info('Timing wallpaper change started', this);
             this._startLoadingHooks.forEach(element => element());
+            this._wallhavenState.refreshUsed();
             const failures: unknown[] = [];
             const changeType = this._settings.getInt('change-type') as Mode;
             let monitorCount = this._getCurrentDisplayCount();
@@ -513,26 +561,17 @@ class WallpaperController {
             if (changeType === Mode.BACKGROUND_AND_LOCKSCREEN_INDEPENDENT)
                 monitorCount *= 2;
 
-            const currentUris = [
-                new SettingsModule.Settings('org.gnome.desktop.background'),
-                new SettingsModule.Settings('org.gnome.desktop.screensaver'),
-            ].flatMap(settings => settings.listKeys()
-                .filter(key => key === 'picture-uri' || key === 'picture-uri-dark')
-                .map(key => settings.getString(key)));
-            if (this.savedBackgroundURI)
-                currentUris.push(this.savedBackgroundURI);
-            this._wallhavenState.setCurrentImages(currentUris);
-
             const imageAdapters = this._getRandomAdapter(monitorCount);
 
             const searchStarted = GLib.get_monotonic_time();
             const randomImagePromises = imageAdapters.map(element => {
-                return element.adapter.requestRandomImage(element.imageCount);
+                return Promise.resolve().then(() => element.adapter.requestRandomImage(element.imageCount));
             });
             const newWallpapers = await Promise.allSettled(randomImagePromises);
             Logger.info(`Timing image selection: ${(GLib.get_monotonic_time() - searchStarted) / 1000} ms`, this);
 
             const fetchStarted = GLib.get_monotonic_time();
+            const selectedPaths = new Set<string>();
             const fetchPromises = newWallpapers.flatMap((object, index) => {
                 const fetchPromiseArray: Promise<HistoryModule.HistoryEntry>[] = [];
                 let array: HistoryModule.HistoryEntry[] = [];
@@ -559,6 +598,13 @@ class WallpaperController {
                         type: imageAdapters[index].type,
                     };
 
+                    const originalId = element.id;
+                    let suffix = 1;
+                    while (selectedPaths.has(element.path)) {
+                        element.id = `${suffix++}_${originalId}`;
+                        element.path = `${this.wallpaperLocation}/${element.id}`;
+                    }
+                    selectedPaths.add(element.path);
                     Logger.debug(`Requesting image: ${element.source.imageDownloadUrl}`, this);
                     fetchPromiseArray.push(imageAdapters[index].adapter.fetchFile(element));
                 }
@@ -567,7 +613,7 @@ class WallpaperController {
             });
 
             if (fetchPromises.length < 1)
-                throw new Error('Unable to request new images.');
+                throw new AggregateError(failures, 'Unable to request new images.');
 
             // wait for all fetching images
             Logger.info(`Requesteing ${fetchPromises.length} new images.`, this);
@@ -595,7 +641,7 @@ class WallpaperController {
             });
 
             if (newWallpaperPaths.length < 1)
-                throw new Error('Unable to fetch new images.');
+                throw new AggregateError(failures, 'Unable to fetch new images.');
 
             if (newWallpaperPaths.length < monitorCount)
                 Logger.warn('Unable to fill all displays with new images.', this);
@@ -614,15 +660,17 @@ class WallpaperController {
                 if (error instanceof WallpaperApplyError) {
                     const successfullyAppliedEntries = appliedImageEntries.filter(entry =>
                         error.appliedPaths.includes(entry.path));
-                    this._historyController.insert(successfullyAppliedEntries.reverse());
-                    this._wallhavenState.recordApplied(successfullyAppliedEntries);
+                    try {
+                        this._recordApplied(successfullyAppliedEntries);
+                    } catch (recordError) {
+                        throw new AggregateError([error, recordError], 'Wallpaper was partially applied but recording failed.', {cause: recordError});
+                    }
                 }
                 throw error;
             }
             const historyStarted = GLib.get_monotonic_time();
             // 다운로드뿐 아니라 요청한 배경/잠금화면 적용이 모두 성공한 뒤 기록한다.
-            this._historyController.insert(appliedImageEntries.reverse());
-            this._wallhavenState.recordApplied(appliedImageEntries);
+            this._recordApplied(appliedImageEntries);
 
             // Saved the new background when it was changed (i.e., when the mode isn't lock-screen only) and
             // when it is required for resetting to the correct state.
@@ -638,13 +686,14 @@ class WallpaperController {
 
             this._runPostCommands();
 
-            if (this._settings.getBoolean('show-notifications')) {
-                Notification.newWallpaper(appliedImageEntries.reverse());
-                if (failures.length > 0)
-                    Notification.fetchWallpaperFailed(new AggregateError(failures, 'Some new wallpapers could not be fetched; missing displays were filled from history where available.'));
-            }
+            if (this._settings.getBoolean('show-notifications'))
+                Notification.newWallpaper([...appliedImageEntries].reverse());
             completedOutcome = failures.length > 0 ? 'partial' : 'success';
+            if (failures.length > 0)
+                throw new AggregateError(failures, 'Some new wallpapers could not be fetched; missing displays were filled from history where available.');
         } catch (error) {
+            fetchFailure = error;
+            fetchFailed = true;
             Logger.error(error, this);
             if (this._settings.getBoolean('show-notifications'))
                 Notification.fetchWallpaperFailed(error);
@@ -653,17 +702,40 @@ class WallpaperController {
             try {
                 this._wallhavenState.releaseReservations();
                 this._fetching = false;
-                this._stopLoadingHooks.forEach(element => element());
                 outcome = completedOutcome;
-            } finally {
-                if (monitor !== null && this._timingMonitor === monitor) {
-                    GLib.source_remove(monitor);
-                    this._timingMonitor = null;
-                    monitorDelay();
+                try {
+                    const pendingClear = WallpaperController._pendingHistoryClear;
+                    if (pendingClear) {
+                        WallpaperController._pendingHistoryClear = null;
+                        pendingClear._clearHistoryNow();
+                    }
+                } catch (error) {
+                    Logger.error(error, this);
+                    if (this._settings.getBoolean('show-notifications'))
+                        Notification.fetchWallpaperFailed(error);
+                    fetchFailure = fetchFailed
+                        ? new AggregateError([fetchFailure, error], 'Wallpaper fetch and deferred history clearing failed.', {cause: error})
+                        : error;
+                    fetchFailed = true;
+                } finally {
+                    this._stopLoadingHooks.forEach(element => element());
                 }
-                Logger.info(`Timing wallpaper change total (${outcome}): ${(GLib.get_monotonic_time() - started) / 1000} ms`, this);
+            } finally {
+                try {
+                    if (monitor !== null && this._timingMonitor === monitor) {
+                        GLib.source_remove(monitor);
+                        this._timingMonitor = null;
+                        monitorDelay();
+                    }
+                    Logger.info(`Timing wallpaper change total (${outcome}): ${(GLib.get_monotonic_time() - started) / 1000} ms`, this);
+                } finally {
+                    WallpaperController._activeFetch = null;
+                    finishFetch();
+                }
             }
         }
+        if (fetchFailed)
+            throw fetchFailure;
     }
 
     // TODO: Change to original historyElement if more variable get exposed
@@ -788,7 +860,16 @@ class WallpaperController {
      * Empty the history.
      */
     deleteHistory(): void {
+        if (WallpaperController._activeFetch) {
+            WallpaperController._pendingHistoryClear = this;
+            return;
+        }
+        this._clearHistoryNow();
+    }
+
+    private _clearHistoryNow(): void {
         this._historyController.clear();
+        this._wallhavenState.clear();
     }
 
     /**

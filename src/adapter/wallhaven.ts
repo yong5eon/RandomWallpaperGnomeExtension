@@ -83,7 +83,7 @@ class WallhavenAdapter extends BaseAdapter {
         super({
             id: id ?? '-1',
             schemaID: SettingsModule.RWG_SETTINGS_SCHEMA_SOURCES_WALLHAVEN,
-            schemaPath: `${SettingsModule.RWG_SETTINGS_SCHEMA_PATH}/sources/wallhaven/${id}/`,
+            schemaPath: `${SettingsModule.RWG_SETTINGS_SCHEMA_PATH}/sources/wallhaven/${id ?? '-1'}/`,
             name,
             defaultName: 'Wallhaven',
         });
@@ -112,25 +112,16 @@ class WallhavenAdapter extends BaseAdapter {
 
         try {
             let requests = 0;
-            let restartedReuse = false;
             while (wallpaperResult.length < count) {
                 const exhausted = search.lastPage !== null && search.nextPage > search.lastPage;
-                const candidates = exhausted ? this._state.orderForReuse(search.candidates) : [...search.candidates];
-                let reused = 0;
-                for (const candidate of candidates) {
+                for (const candidate of [...search.candidates]) {
                     if (wallpaperResult.length >= count)
                         break;
-                    if (exhausted && search.reuseAttempts.has(candidate.id))
-                        continue;
 
                     // 차단 목록은 캐시 생성 시점이 아니라 현재 소스 설정으로 평가한다.
-                    if (this._isImageBlocked(Utils.fileName(candidate.path)) || !this._state.reserve(candidate.id, exhausted))
+                    if (this._isImageBlocked(Utils.fileName(candidate.path)) || !this._state.reserve(this._sourceId, candidate.id))
                         continue;
 
-                    if (this._state.isUsed(candidate.id)) {
-                        reused++;
-                        search.reuseAttempts.add(candidate.id);
-                    }
                     search.candidates.splice(search.candidates.indexOf(candidate), 1);
                     search.candidates.push(candidate);
                     const historyEntry = new HistoryEntry(null, this._sourceName, candidate.path);
@@ -138,21 +129,11 @@ class WallhavenAdapter extends BaseAdapter {
                     historyEntry.source.imageLinkUrl = candidate.url;
                     wallpaperResult.push(historyEntry);
                 }
-                if (reused > 0)
-                    Logger.info(`Wallhaven search exhausted: reusing ${reused} previously applied image(s), oldest first.`, this);
-
                 if (wallpaperResult.length >= count)
                     return wallpaperResult;
 
-                if (exhausted) {
-                    // 다운로드에 실패한 오래된 후보만 계속 고르지 않고 다음 후보에도 기회를 준다.
-                    if (!restartedReuse && search.reuseAttempts.size > 0) {
-                        search.reuseAttempts.clear();
-                        restartedReuse = true;
-                        continue;
-                    }
-                    throw new Error('No eligible Wallhaven images remain after excluding current, blocked and reserved images.');
-                }
+                if (exhausted)
+                    throw new Error('No eligible Wallhaven images remain after excluding used, blocked and reserved images.');
                 if (requests >= 3)
                     throw new Error('Wallhaven search page limit reached (3 pages per request).');
 

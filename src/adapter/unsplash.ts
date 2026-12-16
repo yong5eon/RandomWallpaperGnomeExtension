@@ -115,7 +115,8 @@ class UnsplashAdapter extends BaseAdapter {
                 // eslint-disable-next-line no-await-in-loop
                 const historyEntry = await this._getHistoryEntry();
 
-                if (!this._includesWallpaper(wallpaperResult, historyEntry.source.imageDownloadUrl))
+                if (!this._includesWallpaper(wallpaperResult, historyEntry.source.imageDownloadUrl) &&
+                    this._reserveImage(historyEntry.source.imageDownloadUrl))
                     wallpaperResult.push(historyEntry);
             } catch (error) {
                 Logger.warn('Failed getting image.', this);

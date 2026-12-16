@@ -118,6 +118,8 @@ abstract class ExternalWallpaperManager extends WallpaperManager {
                 await this._setLockScreen(wallpaperPaths.slice(wallpaperPaths.length / 2));
             }
         } catch (error) {
+            if (error instanceof WallpaperApplyError)
+                appliedPaths.push(...error.appliedPaths);
             throw new WallpaperApplyError(appliedPaths, error);
         }
     }

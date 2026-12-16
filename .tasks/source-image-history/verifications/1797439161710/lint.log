@@ -1,0 +1,33 @@
+
+src/adapter/baseAdapter.ts
+  0:0  warning  File ignored because no matching configuration was supplied
+
+src/adapter/genericJson.ts
+  0:0  warning  File ignored because no matching configuration was supplied
+
+src/adapter/localFolder.ts
+  0:0  warning  File ignored because no matching configuration was supplied
+
+src/adapter/reddit.ts
+  0:0  warning  File ignored because no matching configuration was supplied
+
+src/adapter/unsplash.ts
+  0:0  warning  File ignored because no matching configuration was supplied
+
+src/adapter/urlSource.ts
+  0:0  warning  File ignored because no matching configuration was supplied
+
+src/adapter/wallhaven.ts
+  0:0  warning  File ignored because no matching configuration was supplied
+
+src/history.ts
+  0:0  warning  File ignored because no matching configuration was supplied
+
+src/wallhavenState.ts
+  0:0  warning  File ignored because no matching configuration was supplied
+
+src/wallpaperController.ts
+  0:0  warning  File ignored because no matching configuration was supplied
+
+✖ 10 problems (0 errors, 10 warnings)
+

@@ -57,14 +57,14 @@ class LocalFolderAdapter extends BaseAdapter {
                 const randomFile = shuffledFiles[i];
                 const randomFilePath = randomFile.get_uri();
 
-                if (randomFilePath) {
+                if (randomFilePath && this._reserveImage(randomFilePath)) {
                     const historyEntry = new HistoryEntry(null, this._sourceName, randomFilePath);
                     historyEntry.source.sourceUrl = randomFilePath;
 
                     wallpaperResult.push(historyEntry);
                     if (wallpaperResult.length >= count)
                         break;
-                } else {
+                } else if (!randomFilePath) {
                     Logger.error('Failed to get URI from file.');
                 }
             }

@@ -14,6 +14,7 @@ class AFTimer {
     private _timeoutEndCallback?: () => Promise<void> = undefined;
     private _minutes = 30;
     private _paused = false;
+    private _generation = 0;
 
     /**
      * Get the timer singleton.
@@ -135,6 +136,7 @@ class AFTimer {
             return;
 
         this.cleanup();
+        const generation = this._generation;
 
         const last = this._settings.getInt64('timer-last-trigger');
         if (last === 0)
@@ -155,6 +157,9 @@ class AFTimer {
                 }
             }
         }
+
+        if (generation !== this._generation || this._paused)
+            return;
 
         // …and set the timestamp to when it should have been updated
         if (intervalSurpassed) {
@@ -189,6 +194,7 @@ class AFTimer {
      * Cleanup the timeout callback if it exists.
      */
     cleanup(): void {
+        this._generation++;
         if (this._timeout) { // only remove if a timeout is active
             Logger.debug('Removing running timer', this);
             GLib.source_remove(this._timeout);
